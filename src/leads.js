@@ -1,5 +1,5 @@
 // Lead creation, distribution and notifications shared by WhatsApp, Facebook and manual entry.
-import { q, one, all, getSettings, setSetting, log, normPhone } from './db.js';
+import { q, one, all, getSettings, setSetting, log, normPhone, closedIds } from './db.js';
 import { emitLead, emitUser } from './bus.js';
 
 function fieldValue(lead, f) {
@@ -29,8 +29,8 @@ export async function pickAgent(lead, s) {
     why = why || 'بالوزن';
   } else if (s.method === 'load') {
     const counts = await all(
-      `SELECT agent_id, count(*)::int c FROM leads WHERE stage NOT IN ('won','lost') AND agent_id = ANY($1) GROUP BY agent_id`,
-      [pool.map((a) => a.id)]
+      `SELECT agent_id, count(*)::int c FROM leads WHERE NOT (stage = ANY($2)) AND agent_id = ANY($1) GROUP BY agent_id`,
+      [pool.map((a) => a.id), closedIds(s)]
     );
     const m = Object.fromEntries(counts.map((c) => [c.agent_id, c.c]));
     agent = pool.slice().sort((a, b) => (m[a.id] || 0) - (m[b.id] || 0))[0];
@@ -74,8 +74,8 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
     why = r.why;
   }
   const row = await one(
-    `INSERT INTO leads(name,phone,email,src,campaign,adset,ad,form,fb_lead_id,cf,agent_id,created_at)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12,now()))
+    `INSERT INTO leads(name,phone,email,src,campaign,adset,ad,form,fb_lead_id,cf,agent_id,first_agent,created_at)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,COALESCE($12,now()))
      ON CONFLICT (fb_lead_id) DO NOTHING RETURNING *`,
     [lead.name, lead.phone, lead.email, lead.src, lead.campaign, lead.adset, lead.ad, lead.form,
       data.fb_lead_id || null, JSON.stringify(lead.cf), agentId, data.createdAt || null]
@@ -103,7 +103,7 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
 
 export const leadSummarySQL = `
   SELECT l.id,l.name,l.phone,l.email,l.src,l.campaign,l.adset,l.ad,l.form,l.stage,l.agent_id,l.value::float AS value,l.tags,l.cf,
-    l.unread,l.first_response_min,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
+    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
     (SELECT json_build_object('id',t.id,'text',t.text,'due',t.due_at,'assignee',t.assignee) FROM tasks t
       WHERE t.lead_id=l.id AND NOT t.done ORDER BY t.due_at LIMIT 1) AS next_task
   FROM leads l`;

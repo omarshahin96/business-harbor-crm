@@ -14,14 +14,18 @@ export const all = async (text, params) => (await pool.query(text, params)).rows
 
 export const DEFAULT_SETTINGS = {
   stages: [
-    { id: 'new', n: 'جديد' },
-    { id: 'contacted', n: 'تم التواصل' },
-    { id: 'qualified', n: 'مؤهل' },
-    { id: 'proposal', n: 'عرض سعر' },
-    { id: 'won', n: 'تم البيع' },
-    { id: 'lost', n: 'مرفوض' },
+    { id: 'new', en: 'New Lead', n: 'جديد', sla: 'الرد خلال 15 دقيقة', k: 'open' },
+    { id: 'noans', en: 'No Answer', n: 'لم يرد', sla: '3 محاولات ثم تحويل', k: 'open' },
+    { id: 'interested', en: 'Interested', n: 'مهتم', sla: 'دراسة الطلب والأوراق', k: 'open' },
+    { id: 'meeting', en: 'Meeting', n: 'اجتماع', sla: 'محدد أو تم', k: 'open' },
+    { id: 'proposal', en: 'Proposal & Negotiation', n: 'العرض والتفاوض', sla: 'ملف العرض + القيمة', k: 'open' },
+    { id: 'won', en: 'Won', n: 'تم التعاقد', sla: 'العقد موقع', k: 'won' },
+    { id: 'lost', en: 'Lost', n: 'عميل لم يكمل', sla: 'سبب إجباري', k: 'lost' },
+    { id: 'junk', en: 'Junk', n: 'ليد غير صالح', sla: 'سبب إجباري', k: 'junk' },
   ],
-  tags: ['VIP', 'متابعة', 'سعر مرتفع', 'مهتم جداً', 'رقم خطأ'],
+  lostReasons: ['No Answer', 'Not Interested', 'Price', 'Not Now', 'Not Eligible', 'Competitor'],
+  junkReasons: ['Wrong Number', 'Duplicate', 'Spam', 'Job Seeker', 'Out of Scope'],
+  tags: ['Round 2', 'لاحقاً', 'No-show', 'BD/PR', 'VIP'],
   method: 'rr',
   rr: 0,
   sla: 15,
@@ -65,6 +69,17 @@ export async function migrate() {
     id serial PRIMARY KEY, to_user int REFERENCES users(id) ON DELETE CASCADE, from_user int, lead_id int REFERENCES leads(id) ON DELETE CASCADE,
     kind text, text text, read boolean NOT NULL DEFAULT false, created_at timestamptz DEFAULT now());
   `);
+  await q(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS attempts int NOT NULL DEFAULT 0;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS close_reason text;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS first_agent int;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS reached jsonb NOT NULL DEFAULT '{}';
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS closed_at timestamptz;`);
+  // v1 -> v2 pipeline (SCALEN plan): swap the old default stages once
+  const st = await one(`SELECT value FROM settings WHERE key='stages'`);
+  if (st && Array.isArray(st.value) && st.value.some((x) => x.id === 'contacted') && !st.value.some((x) => x.id === 'junk')) {
+    await q(`UPDATE leads SET stage = CASE stage WHEN 'contacted' THEN 'noans' WHEN 'qualified' THEN 'interested' ELSE stage END`);
+    await q(`DELETE FROM settings WHERE key IN ('stages','tags')`);
+  }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     await q('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO NOTHING', [k, JSON.stringify(v)]);
   }
@@ -98,3 +113,5 @@ export async function findLeadByPhone(phone) {
 export async function log(leadId, text, userId = null) {
   await q('INSERT INTO activity(lead_id,text,user_id) VALUES($1,$2,$3)', [leadId, text, userId]);
 }
+
+export const closedIds = (s) => s.stages.filter((x) => x.k && x.k !== 'open').map((x) => x.id);

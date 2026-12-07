@@ -87,7 +87,7 @@ async function handleMessage(uid, sock, m) {
     await q(`UPDATE leads SET last_msg_at=$2,last_msg_text=$3,last_msg_dir='out',last_out_at=$2,unread=0,sla_notified=false,
       wa_jid=$4,wa_user=$5,
       first_response_min=COALESCE(first_response_min, GREATEST(1, round(extract(epoch from ($2 - created_at))/60)::int)),
-      stage=CASE WHEN stage='new' THEN 'contacted' ELSE stage END WHERE id=$1`, [lead.id, ts, body.slice(0, 300), jid, uid]);
+      reached = jsonb_build_object('contacted', $2::timestamptz) || reached WHERE id=$1`, [lead.id, ts, body.slice(0, 300), jid, uid]);
     await q(`UPDATE tasks SET done=true WHERE lead_id=$1 AND auto AND NOT done`, [lead.id]);
   } else {
     await q(`UPDATE leads SET last_msg_at=$2,last_msg_text=$3,last_msg_dir='in',last_in_at=$2,unread=unread+1,sla_notified=false,

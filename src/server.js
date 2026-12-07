@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
-import { q, one, all, migrate, getSettings, setSetting, log, normPhone } from './db.js';
+import { q, one, all, migrate, getSettings, setSetting, log, normPhone, closedIds } from './db.js';
 import { addClient, emitLead, emit } from './bus.js';
 import { createLead, notify, leadSummarySQL } from './leads.js';
 import * as wa from './wa.js';
@@ -96,14 +96,31 @@ app.patch('/api/leads/:id', wrap(async (req, res) => {
   const s = await getSettings();
   const b = req.body, sets = [], vals = [l.id], logs = [];
   const set = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
-  if (b.stage && b.stage !== l.stage) { set('stage', b.stage); logs.push(`المرحلة اتغيرت لـ "${s.stages.find((x) => x.id === b.stage)?.n || b.stage}"`); }
+  if (b.stage && b.stage !== l.stage) {
+    const st = s.stages.find((x) => x.id === b.stage);
+    if (!st) return res.status(400).json({ error: 'مرحلة مش موجودة' });
+    const reasons = st.k === 'lost' ? s.lostReasons : st.k === 'junk' ? s.junkReasons : null;
+    if (reasons && !b.close_reason) return res.status(400).json({ error: 'اختار سبب الإغلاق' });
+    set('stage', b.stage);
+    set('reached', JSON.stringify({ [b.stage]: new Date().toISOString(), ...(l.reached || {}) }));
+    set('close_reason', reasons ? String(b.close_reason) : null);
+    set('closed_at', st.k && st.k !== 'open' ? new Date() : null);
+    logs.push(`المرحلة: ${st.en || st.n}${reasons ? ' · السبب: ' + b.close_reason : ''}`);
+  }
+  if (b.attempt) {
+    set('attempts', (l.attempts || 0) + 1);
+    logs.push(`محاولة تواصل رقم ${(l.attempts || 0) + 1}`);
+    if (l.stage === 'new' && !b.stage) { set('stage', 'noans'); set('reached', JSON.stringify({ noans: new Date().toISOString(), ...(l.reached || {}) })); }
+  }
   if (b.agent_id !== undefined && +b.agent_id !== l.agent_id) {
     if (req.user.role !== 'admin' && +b.agent_id !== req.user.id) {
       // agents may hand a lead over to a colleague
     }
     const a = await one('SELECT * FROM users WHERE id=$1', [b.agent_id]);
     if (!a) return res.status(400).json({ error: 'بياع مش موجود' });
-    set('agent_id', a.id); logs.push(`اتحول لـ ${a.name} (بواسطة ${req.user.name})`);
+    set('agent_id', a.id);
+    if (l.agent_id && !l.first_agent) set('first_agent', l.agent_id);
+    logs.push(`اتحول لـ ${a.name} (بواسطة ${req.user.name})`);
     await notify(a.id, 'lead', `${req.user.name} حوّل لك الليد ${l.name}`, l.id, req.user.id);
   }
   if (b.value !== undefined) set('value', Number(b.value) || 0);
@@ -158,9 +175,8 @@ app.post('/api/leads/:id/messages', wrap(async (req, res) => {
   await q('INSERT INTO messages(lead_id,dir,body,by_user,wa_id,wa_user) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING', [l.id, 'out', body, req.user.id, r.waId, sender]);
   await q(`UPDATE leads SET last_msg_at=now(),last_msg_text=$2,last_msg_dir='out',last_out_at=now(),unread=0,sla_notified=false,wa_jid=$3,wa_user=$4,
     first_response_min=COALESCE(first_response_min, GREATEST(1, round(extract(epoch from (now()-created_at))/60)::int)),
-    stage=CASE WHEN stage='new' THEN 'contacted' ELSE stage END WHERE id=$1`, [l.id, body.slice(0, 300), r.jid, sender]);
+    reached = jsonb_build_object('contacted', now()) || reached WHERE id=$1`, [l.id, body.slice(0, 300), r.jid, sender]);
   const closed = await q('UPDATE tasks SET done=true WHERE lead_id=$1 AND auto AND NOT done', [l.id]);
-  if (l.stage === 'new') await log(l.id, 'انتقل تلقائياً لـ "تم التواصل" بعد أول رد');
   if (closed.rowCount) await log(l.id, 'اتقفلت متابعة "أول تواصل" تلقائياً بعد الرد');
   emitLead(l);
   res.json({ ok: true });
@@ -213,7 +229,7 @@ app.post('/api/notifs/read', wrap(async (req, res) => {
 
 // ---------- settings & users (admin) ----------
 app.put('/api/settings', admin, wrap(async (req, res) => {
-  const allowed = ['stages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate'];
+  const allowed = ['stages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate', 'lostReasons', 'junkReasons'];
   for (const k of allowed) if (req.body[k] !== undefined) await setSetting(k, req.body[k]);
   emit('settings', {}, () => true);
   res.json(publicSettings(await getSettings()));
@@ -297,8 +313,8 @@ async function reminders() {
 }
 async function slaCheck() {
   const s = await getSettings();
-  const late = await all(`UPDATE leads SET sla_notified=true WHERE last_msg_dir='in' AND NOT sla_notified AND stage NOT IN ('won','lost')
-    AND last_in_at < now() - ($1 || ' minutes')::interval RETURNING id, name, agent_id`, [String(s.sla || 15)]);
+  const late = await all(`UPDATE leads SET sla_notified=true WHERE last_msg_dir='in' AND NOT sla_notified AND NOT (stage = ANY($2))
+    AND last_in_at < now() - ($1 || ' minutes')::interval RETURNING id, name, agent_id`, [String(s.sla || 15), closedIds(s)]);
   for (const l of late) {
     await notify(l.agent_id, 'sla', `${l.name} مستني رد من أكتر من ${s.sla} دقيقة`, l.id);
     emitLead(l);
