@@ -23,8 +23,8 @@ export const DEFAULT_SETTINGS = {
     { id: 'lost', en: 'Lost', n: 'عميل لم يكمل', sla: 'سبب إجباري', k: 'lost' },
     { id: 'junk', en: 'Junk', n: 'ليد غير صالح', sla: 'سبب إجباري', k: 'junk' },
   ],
-  lostReasons: ['No Answer', 'Not Interested', 'Price', 'Not Now', 'Not Eligible', 'Competitor'],
-  junkReasons: ['Wrong Number', 'Duplicate', 'Spam', 'Job Seeker', 'Out of Scope'],
+  lostReasons: ['لم يرد بعد المتابعة', 'غير مهتم', 'السعر', 'مش دلوقتي', 'غير مؤهل للترخيص', 'اختار جهة تانية'],
+  junkReasons: ['رقم غلط', 'مكرر', 'سبام', 'بيدور على شغل', 'خدمة مش بنقدمها'],
   tags: ['Round 2', 'لاحقاً', 'No-show', 'BD/PR', 'VIP'],
   method: 'rr',
   rr: 0,
@@ -73,7 +73,19 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS close_reason text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS first_agent int;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS reached jsonb NOT NULL DEFAULT '{}';
-    ALTER TABLE leads ADD COLUMN IF NOT EXISTS closed_at timestamptz;`);
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS closed_at timestamptz;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS escalated boolean NOT NULL DEFAULT false;`);
+  // English close reasons from v2 -> Arabic (only if untouched defaults)
+  const EN = { lostReasons: ['No Answer', 'Not Interested', 'Price', 'Not Now', 'Not Eligible', 'Competitor'], junkReasons: ['Wrong Number', 'Duplicate', 'Spam', 'Job Seeker', 'Out of Scope'] };
+  for (const k of Object.keys(EN)) {
+    const r = await one('SELECT value FROM settings WHERE key=$1', [k]);
+    if (r && JSON.stringify(r.value) === JSON.stringify(EN[k])) {
+      const ar = DEFAULT_SETTINGS[k];
+      for (let i = 0; i < EN[k].length; i++) await q('UPDATE leads SET close_reason=$2 WHERE close_reason=$1', [EN[k][i], ar[i]]);
+      await q('DELETE FROM settings WHERE key=$1', [k]);
+    }
+  }
   // v1 -> v2 pipeline (SCALEN plan): swap the old default stages once
   const st = await one(`SELECT value FROM settings WHERE key='stages'`);
   if (st && Array.isArray(st.value) && st.value.some((x) => x.id === 'contacted') && !st.value.some((x) => x.id === 'junk')) {

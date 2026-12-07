@@ -105,10 +105,12 @@ app.patch('/api/leads/:id', wrap(async (req, res) => {
     set('reached', JSON.stringify({ [b.stage]: new Date().toISOString(), ...(l.reached || {}) }));
     set('close_reason', reasons ? String(b.close_reason) : null);
     set('closed_at', st.k && st.k !== 'open' ? new Date() : null);
-    logs.push(`المرحلة: ${st.en || st.n}${reasons ? ' · السبب: ' + b.close_reason : ''}`);
+    logs.push(`المرحلة: ${st.n}${reasons ? ' · السبب: ' + b.close_reason : ''}`);
   }
   if (b.attempt) {
     set('attempts', (l.attempts || 0) + 1);
+    set('last_attempt_at', new Date());
+    set('escalated', false);
     logs.push(`محاولة تواصل رقم ${(l.attempts || 0) + 1}`);
     if (l.stage === 'new' && !b.stage) { set('stage', 'noans'); set('reached', JSON.stringify({ noans: new Date().toISOString(), ...(l.reached || {}) })); }
   }
@@ -119,6 +121,7 @@ app.patch('/api/leads/:id', wrap(async (req, res) => {
     const a = await one('SELECT * FROM users WHERE id=$1', [b.agent_id]);
     if (!a) return res.status(400).json({ error: 'بياع مش موجود' });
     set('agent_id', a.id);
+    if (!b.attempt) set('escalated', false);
     if (l.agent_id && !l.first_agent) set('first_agent', l.agent_id);
     logs.push(`اتحول لـ ${a.name} (بواسطة ${req.user.name})`);
     await notify(a.id, 'lead', `${req.user.name} حوّل لك الليد ${l.name}`, l.id, req.user.id);
@@ -321,6 +324,21 @@ async function slaCheck() {
   }
 }
 
+// 3 attempts + 48h with no reply from the customer -> tell the admins; they decide whether to reassign
+async function escalate() {
+  const s = await getSettings();
+  const rows = await all(`UPDATE leads SET escalated=true WHERE NOT escalated AND attempts>=3 AND NOT (stage = ANY($1))
+    AND last_attempt_at < now() - interval '48 hours' AND (last_in_at IS NULL OR last_in_at < last_attempt_at)
+    RETURNING id, name, agent_id`, [closedIds(s)]);
+  if (!rows.length) return;
+  const admins = await all(`SELECT id FROM users WHERE role='admin' AND active`);
+  for (const l of rows) {
+    const ag = await one('SELECT name FROM users WHERE id=$1', [l.agent_id]);
+    for (const a of admins) await notify(a.id, 'escalate', `${l.name}: 3 محاولات من غير رد من 48 ساعة (${ag?.name || 'غير موزع'}). تحوّله لبياع تاني؟`, l.id);
+    await log(l.id, 'وصل تنبيه للمدير: 3 محاولات من غير رد من 48 ساعة');
+  }
+}
+
 async function main() {
   await migrate();
   const count = await one('SELECT count(*)::int c FROM users');
@@ -337,5 +355,6 @@ async function main() {
   setInterval(() => reminders().catch(console.error), 30000);
   setInterval(() => slaCheck().catch(console.error), 60000);
   setInterval(() => fb.poll().catch(console.error), 60000);
+  setInterval(() => escalate().catch(console.error), 10 * 60000);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -72,6 +72,10 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
     const r = await pickAgent(lead, s);
     agentId = r.agent?.id || null;
     why = r.why;
+    if (!agentId) {
+      const admins = await all(`SELECT id FROM users WHERE role='admin' AND active`);
+      for (const a of admins) await notify(a.id, 'lead', `ليد جديد ماتوزعش على حد: ${lead.name} (${why}). وزّعه يدوي.`);
+    }
   }
   const row = await one(
     `INSERT INTO leads(name,phone,email,src,campaign,adset,ad,form,fb_lead_id,cf,agent_id,first_agent,created_at)
@@ -103,7 +107,7 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
 
 export const leadSummarySQL = `
   SELECT l.id,l.name,l.phone,l.email,l.src,l.campaign,l.adset,l.ad,l.form,l.stage,l.agent_id,l.value::float AS value,l.tags,l.cf,
-    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
+    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
     (SELECT json_build_object('id',t.id,'text',t.text,'due',t.due_at,'assignee',t.assignee) FROM tasks t
       WHERE t.lead_id=l.id AND NOT t.done ORDER BY t.due_at LIMIT 1) AS next_task
   FROM leads l`;
