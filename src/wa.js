@@ -4,7 +4,7 @@ import path from 'node:path';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import makeWASocket, {
-  useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers,
+  useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers,
   isJidGroup, isJidBroadcast, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser,
 } from '@whiskeysockets/baileys';
 import { q, one, all, getSettings, findLeadByPhone, log, normPhone } from './db.js';
@@ -300,6 +300,20 @@ export async function connect(uid) {
   return start(uid);
 }
 
+// WhatsApp closes the connection (428/405) when the web client version is stale: take the version WhatsApp Web
+// itself serves, fall back to the Baileys repository, cache it for 30 minutes
+let VER = null;
+async function waVersion() {
+  if (VER && Date.now() - VER.at < 30 * 60 * 1000) return VER.v;
+  const lim = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 6000))]);
+  let v, src = 'default';
+  try { const r = await lim(fetchLatestWaWebVersion({})); if (r.isLatest) { v = r.version; src = 'web'; } } catch { /* try next */ }
+  if (!v) try { const r = await lim(fetchLatestBaileysVersion()); if (r.isLatest) { v = r.version; src = 'repo'; } } catch { /* default */ }
+  console.log('wa version', (v || []).join('.') || 'built-in', src);
+  if (v) VER = { v, at: Date.now() };
+  return v;
+}
+
 export async function start(uid) {
   const prev = sessions.get(uid);
   if (prev?.sock && ['open', 'connecting', 'qr'].includes(prev.status)) return publicState(uid);
@@ -312,7 +326,7 @@ export async function start(uid) {
   try { kind = JSON.parse(fs.readFileSync(bf, 'utf8')).kind; } catch { if (state.creds?.registered || state.creds?.me) kind = 'Chrome'; }
   try { fs.writeFileSync(bf, JSON.stringify({ kind })); } catch { /* ignore */ }
   let version;
-  try { ({ version } = await Promise.race([fetchLatestBaileysVersion(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000))])); } catch { /* use default */ }
+  version = await waVersion();
   const sock = makeWASocket({
     auth: state, logger, version, browser: Browsers.macOS(kind),
     markOnlineOnConnect: false, syncFullHistory: true, shouldSyncHistoryMessage: () => true, generateHighQualityLinkPreview: false,
@@ -351,6 +365,9 @@ export async function start(uid) {
       sess.status = 'connecting';
       pushState(uid);
       const n = (fails.get(uid) || 0) + 1; fails.set(uid, n);
+      if (code === 428 || code === 405) VER = null;
+      // a brand-new link that keeps being refused: fall back to the device type that linked fine before
+      if (!state.creds?.registered && n >= 2 && kind !== 'Chrome') { try { fs.writeFileSync(bf, JSON.stringify({ kind: 'Chrome' })); } catch { /* ignore */ } console.log('wa', uid, 'new link: switching device type to Chrome'); }
       if (n >= 6 && code !== DisconnectReason.restartRequired) {
         sess.status = 'failed'; sess.qr = null;
         sess.error = 'تعذّر الاتصال بالربط الحالي. اضغط "ربط واتساب" وامسح الرمز من جديد.';
