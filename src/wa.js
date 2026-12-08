@@ -159,6 +159,12 @@ async function enrich(sock, leadId, { phone, pushName, jid }) {
       const b = await Promise.race([sock.getBusinessProfile(jid), new Promise((r) => setTimeout(r, 8000))]);
       if (b && (b.description || b.email || b.website?.length || b.address)) {
         if (b.email && !l.email) sets.email = String(b.email).slice(0, 200);
+        // website / address go into their custom fields when those fields exist and are empty
+        const fids = new Set(((await getSettings()).fields || []).map((f) => f.id));
+        const cf = { ...(l.cf || {}) };
+        if (fids.has('website') && b.website?.length && !cf.website) cf.website = b.website.join(' ');
+        if (fids.has('address') && b.address && !cf.address) cf.address = b.address;
+        if (JSON.stringify(cf) !== JSON.stringify(l.cf || {})) sets.cf = JSON.stringify(cf);
         if (!(l.cf || {})._wa_biz) {
           await q("UPDATE leads SET cf = cf || '{\"_wa_biz\": true}'::jsonb WHERE id=$1", [leadId]);
           await log(leadId, ['حساب واتساب للأعمال', b.category, b.description, b.email, (b.website || []).join(' '), b.address].filter(Boolean).join(' · ').slice(0, 900));
@@ -168,7 +174,7 @@ async function enrich(sock, leadId, { phone, pushName, jid }) {
   }
   const keys = Object.keys(sets);
   if (keys.length) {
-    await q(`UPDATE leads SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} WHERE id=$1`, [leadId, ...keys.map((k) => sets[k])]);
+    await q(`UPDATE leads SET ${keys.map((k, i) => `${k}=$${i + 2}${k === 'cf' ? '::jsonb' : ''}`).join(',')} WHERE id=$1`, [leadId, ...keys.map((k) => sets[k])]);
     if (sets.name) await log(leadId, `الاسم من واتساب: ${sets.name}`);
     emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [leadId]));
   }

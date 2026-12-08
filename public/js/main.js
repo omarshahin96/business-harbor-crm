@@ -60,6 +60,7 @@ async function refresh() {
   S.lostReasons = S.lostReasons || []; S.junkReasons = S.junkReasons || []; S.fields = S.fields || []; S.tags = S.tags || []; S.routes = S.routes || [];
   FCACHE = null;
   if (LANG === 'en') S.stages.forEach((x) => { if (x.en) DICT[normKey(x.n)] = x.en; });
+  if (LANG === 'en') (S.fields || []).forEach((x) => { if (x.en) DICT[normKey(x.n)] = x.en; });
   if (PREFS.lang && PREFS.lang !== LANG) { LS.set('lang', PREFS.lang); location.reload(); }
   [TASKS, WA] = await Promise.all([api('/api/tasks'), api('/api/wa').catch(() => [])]);
   render();

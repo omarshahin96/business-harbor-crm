@@ -1263,6 +1263,7 @@ const I18N_EN = {
 "وصلت إلى الحد الأقصى": "Limit reached"
 };
 const I18N_EXTRA = {
+  'بالإنجليزية': 'In English', 'الموقع الإلكتروني': 'Website',
   'أُضيف رقم الهاتف من واتساب': 'Phone number added from WhatsApp', 'الاسم من واتساب': 'Name from WhatsApp', 'حساب واتساب للأعمال': 'WhatsApp Business account',
   'دُمجت محادثة واتساب مع هذا العميل بعد ظهور رقمه': 'WhatsApp chat merged into this lead once the number was revealed',
   'شعار الشركة': 'Company logo', 'يظهر في القائمة الجانبية وشاشة الدخول وأيقونة المتصفح': 'Shown in the side menu, the login screen and the browser tab icon',
@@ -1271,7 +1272,7 @@ const I18N_EXTRA = {
   'تغيير الشعار': 'Change logo', 'رفع الشعار': 'Upload logo', 'إزالة': 'Remove', 'تم رفع الشعار ✓': 'Logo uploaded ✓', 'اضغط مرة أخرى للتأكيد': 'Click again to confirm', 'تعذّر قراءة الصورة': "Couldn't read the image", 'الصورة فارغة': 'The image is empty',
   'تخصيص البطاقة': 'Customize card', 'المصدر والحملة': 'Source & campaign', 'آخر رسالة': 'Last message', 'المجموعة الإعلانية': 'Ad set', 'الإعلان': 'Ad', 'النموذج': 'Form',
   'تاريخ الدخول': 'Date in', 'وقت الرد الأول': 'First reply time', 'آخر نشاط': 'Last activity', 'شارات الحالة': 'Status badges', 'المتابعة القادمة': 'Next follow-up',
-  'أزرار سريعة عند المرور': 'Quick buttons on hover', 'سطر': 'Line', 'شارة': 'Chip', 'العنوان': 'Title', 'أسفل البطاقة': 'Card footer', 'عند المرور': 'On hover',
+  'أزرار سريعة عند المرور': 'Quick buttons on hover', 'سطر': 'Line', 'شارة': 'Chip', 'سطر الاسم': 'Name line', 'العنوان': 'Address', 'أسفل البطاقة': 'Card footer', 'عند المرور': 'On hover',
   'ظاهر على البطاقة': 'Shown on card', 'مخفي': 'Hidden', 'لا شيء': 'Nothing', 'معاينة': 'Preview', 'إظهار أسماء الحقول (مثل "المدينة:")': 'Show field names (e.g. "City:")',
   'اختر ما يظهر على بطاقة العميل في مسار المبيعات ورتّبه. المطبّق الآن': 'Choose and order what shows on a lead card in the pipeline. Applied now',
   'تخصيصك الشخصي': 'your personal layout', 'الافتراضي المعتمد للفريق': 'team default', 'الافتراضي': 'default',

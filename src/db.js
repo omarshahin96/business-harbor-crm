@@ -31,7 +31,9 @@ export const DEFAULT_SETTINGS = {
   sla: 15,
   routes: [],
   fields: [
-    { id: 'city', n: 'المدينة', t: 'text', card: true, q: 'city' },
+    { id: 'city', n: 'المدينة', en: 'City', t: 'text', card: true, q: 'city' },
+    { id: 'website', n: 'الموقع الإلكتروني', en: 'Website', t: 'url', card: false },
+    { id: 'address', n: 'العنوان', en: 'Address', t: 'text', card: false },
   ],
   waAutoCreate: true,
   dedupe: 'merge',
@@ -105,6 +107,18 @@ export async function migrate() {
       uid int NOT NULL, jid text NOT NULL, wa_id text NOT NULL, from_me boolean NOT NULL, body text NOT NULL, ts timestamptz NOT NULL,
       PRIMARY KEY(uid, wa_id));
     CREATE INDEX IF NOT EXISTS wa_hist_chat ON wa_hist(uid, jid, ts);`);
+  // website + address fields (filled automatically from WhatsApp Business profiles); added once, so deleting them sticks
+  if (!(await one("SELECT 1 FROM settings WHERE key='mig_wafields'"))) {
+    const fr = await one("SELECT value FROM settings WHERE key='fields'");
+    if (fr) {
+      const add = [{ id: 'website', n: 'الموقع الإلكتروني', en: 'Website', t: 'url', card: false }, { id: 'address', n: 'العنوان', en: 'Address', t: 'text', card: false }]
+        .filter((f) => !fr.value.some((x) => x.id === f.id));
+      if (add.length) await q("UPDATE settings SET value=$1 WHERE key='fields'", [JSON.stringify([...fr.value, ...add])]);
+    }
+    await q("INSERT INTO settings(key,value) VALUES('mig_wafields','true') ON CONFLICT (key) DO NOTHING");
+  }
+  { const fr = await one("SELECT value FROM settings WHERE key='fields'"); const EN = { website: 'Website', address: 'Address', city: 'City' };
+    if (fr && fr.value.some((f) => EN[f.id] && !f.en)) await q("UPDATE settings SET value=$1 WHERE key='fields'", [JSON.stringify(fr.value.map((f) => (EN[f.id] && !f.en ? { ...f, en: EN[f.id] } : f)))]); }
   // wording v6: move the stored default texts from colloquial to standard Arabic (custom texts are left alone)
   const MSA = { 'دراسة الطلب والأوراق': 'دراسة الطلب والمستندات', 'محدد أو تم': 'محدد أو مكتمل', 'العقد موقع': 'العقد موقّع', 'سبب إجباري': 'سبب إلزامي', 'ليد غير صالح': 'عميل غير صالح',
     'مش دلوقتي': 'ليس الآن', 'اختار جهة تانية': 'اختار جهة أخرى', 'رقم غلط': 'رقم خاطئ', 'سبام': 'رسائل مزعجة', 'بيدور على شغل': 'يبحث عن عمل', 'خدمة مش بنقدمها': 'خدمة لا نقدمها' };

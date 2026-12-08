@@ -136,7 +136,7 @@ let CD = null; // card layout being edited
 function cardDialog() {
   if (!CD) CD = structuredClone(cardCfg());
   const els = cardEls(), name = Object.fromEntries(els.map((e) => [e[0], e[1]]));
-  const kindN = { line: 'سطر', chip: 'شارة', head: 'العنوان', foot: 'أسفل البطاقة', hover: 'عند المرور' };
+  const kindN = { line: 'سطر', chip: 'شارة', head: 'سطر الاسم', foot: 'أسفل البطاقة', hover: 'عند المرور' };
   const kind = Object.fromEntries(els.map((e) => [e[0], e[2]]));
   const off = els.filter((e) => !CD.items.includes(e[0]));
   const sample = [...LEADS].sort((a, b) => Object.keys(b.cf || {}).length + (b.tags || []).length + (b.last_msg_text ? 2 : 0) - (Object.keys(a.cf || {}).length + (a.tags || []).length + (a.last_msg_text ? 2 : 0)))[0];
