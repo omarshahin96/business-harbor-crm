@@ -36,7 +36,7 @@ V.leads = () => {
  <button class="btn${conds.length ? ' on' : ''}" id="lvF">${ico('filter', 's')}تصفية متقدمة${conds.length ? ` <span class="k">${conds.length}</span>` : ''}</button>
  <span class="end">
   <span class="sm muted">${L.length} عميل محتمل${L.length ? ` · ${money(L.reduce((a, l) => a + (l.value || 0), 0))}` : ''}</span>
-  ${LV.mode === 'list' ? `<div class="popw"><button class="btn" id="lvCols">${ico('cols', 's')}الأعمدة</button>${lvMenu === 'cols' ? colsMenu() : ''}</div>` : `<label class="chk sm"><input type="checkbox" id="lvClosed"${LV.showClosed ? ' checked' : ''}> عرض المغلق</label>`}
+  ${LV.mode === 'list' ? `<div class="popw"><button class="btn" id="lvCols">${ico('cols', 's')}الأعمدة</button>${lvMenu === 'cols' ? colsMenu() : ''}</div>` : `<button class="btn" id="lvCard">${ico('cols', 's')}تخصيص البطاقة</button><label class="chk sm"><input type="checkbox" id="lvClosed"${LV.showClosed ? ' checked' : ''}> عرض المغلق</label>`}
   <button class="btn" id="lvExport" title="تصدير CSV">${ico('dl', 's')}تصدير</button>
  </span>
 </div>
@@ -80,24 +80,88 @@ async function updateView(del) {
 }
 
 // ---------- board ----------
-function card(l) {
+// ---------- card layout (what shows on a pipeline card) ----------
+const CARD_FIXED = [
+  ['src', 'المصدر والحملة', 'line'], ['msg', 'آخر رسالة', 'line'], ['phone', 'الرقم', 'chip'], ['email', 'البريد الإلكتروني', 'chip'],
+  ['campaign', 'الحملة', 'chip'], ['adset', 'المجموعة الإعلانية', 'chip'], ['ad', 'الإعلان', 'chip'], ['form', 'النموذج', 'chip'],
+  ['created', 'تاريخ الدخول', 'chip'], ['frt', 'وقت الرد الأول', 'chip'], ['tags', 'الوسوم', 'chip'],
+  ['time', 'آخر نشاط', 'head'], ['agent', 'المندوب', 'foot'], ['status', 'شارات الحالة', 'foot'], ['task', 'المتابعة القادمة', 'foot'], ['value', 'القيمة', 'foot'], ['quick', 'أزرار سريعة عند المرور', 'hover'],
+];
+const cardEls = () => [...CARD_FIXED.slice(0, 11), ...S.fields.map((f) => ['cf:' + f.id, f.n, 'chip']), ...CARD_FIXED.slice(11)];
+const CARD_BUILTIN = () => ({ items: ['src', 'msg', ...S.fields.filter((f) => f.card).map((f) => 'cf:' + f.id), 'tags', 'time', 'agent', 'status', 'task', 'value', 'quick'], labels: true });
+const cardCfg = () => { const c = PREFS.card || S.card || CARD_BUILTIN(); const ok = new Set(cardEls().map((e) => e[0])); return { labels: c.labels !== false, items: (c.items || []).filter((k) => ok.has(k)) }; };
+function cardPart(l, k, labels) {
+  const chip = (n, v, cls = '') => (v === '' || v == null ? '' : `<span class="${cls}">${labels && n ? `<i>${esc(n)}:</i> ` : ''}${v}</span>`);
+  if (k === 'src') return `<div class="sub">${l.src === 'wa' ? ico('wa', 's') : l.src === 'fb' ? ico('fb', 's') : ico('phone', 's')}<span>${esc(l.campaign || l.form || SRC[l.src] || '')}</span></div>`;
+  if (k === 'msg') return l.last_msg_text ? `<div class="msg${l.last_msg_dir === 'in' ? ' in' : ''}" dir="auto">${l.last_msg_dir === 'out' ? 'أنت: ' : ''}${esc(l.last_msg_text)}</div>` : '';
+  if (k === 'phone') return l.phone ? chip('', `<bdi dir="ltr">+${esc(l.phone)}</bdi>`) : '';
+  if (k === 'email') return chip('', l.email ? `<bdi dir="ltr">${esc(l.email)}</bdi>` : '');
+  if (['campaign', 'adset', 'ad', 'form'].includes(k)) return chip(cardEls().find((e) => e[0] === k)[1], l[k] ? esc(l[k]) : '');
+  if (k === 'created') return chip('دخل', dShort(l.created_at));
+  if (k === 'frt') return chip('الرد الأول', l.first_response_min ? fmtMin(l.first_response_min) : '');
+  if (k === 'tags') return (l.tags || []).map((t) => `<span class="tag sec">${esc(t)}</span>`).join('');
+  if (k.startsWith('cf:')) { const f = S.fields.find((x) => 'cf:' + x.id === k); const v = (l.cf || {})[f.id]; return v === '' || v == null ? '' : chip(f.n, esc(cfList(v).join('، '))); }
+  return '';
+}
+function card(l, cfg = cardCfg()) {
   const late = isLate(l), w = needsReply(l);
   const ts = taskSt(l);
-  const cardF = S.fields.filter((f) => f.card && (l.cf || {})[f.id] !== '' && (l.cf || {})[f.id] != null).slice(0, 3);
+  const on = new Set(cfg.items), kind = Object.fromEntries(cardEls().map((e) => [e[0], e[2]]));
+  // body: lines and chips in the chosen order; neighbouring chips share one row
+  let body = '', chips = '';
+  for (const k of cfg.items) {
+    if (!['line', 'chip'].includes(kind[k])) continue;
+    const h = cardPart(l, k, cfg.labels);
+    if (kind[k] === 'chip') { chips += h; continue; }
+    if (chips) { body += `<div class="flds">${chips}</div>`; chips = ''; }
+    body += h;
+  }
+  if (chips) body += `<div class="flds">${chips}</div>`;
   const badges = [];
-  if (late) badges.push(`<span class="tag bad">بانتظار ${ago(T(l.last_in_at))}</span>`);
-  else if (w) badges.push('<span class="tag warn">بانتظار الرد</span>');
-  if (l.escalated && !isClosed(l)) badges.push('<span class="tag warn">3 محاولات</span>');
-  else if (l.attempts && !isClosed(l) && !w) badges.push(`<span class="tag o">محاولة ${l.attempts}/3</span>`);
-  if (l.close_reason) badges.push(`<span class="tag o">${esc(l.close_reason)}</span>`);
+  if (on.has('status')) {
+    if (late) badges.push(`<span class="tag bad">بانتظار ${ago(T(l.last_in_at))}</span>`);
+    else if (w) badges.push('<span class="tag warn">بانتظار الرد</span>');
+    if (l.escalated && !isClosed(l)) badges.push('<span class="tag warn">3 محاولات</span>');
+    else if (l.attempts && !isClosed(l) && !w) badges.push(`<span class="tag o">محاولة ${l.attempts}/3</span>`);
+    if (l.close_reason) badges.push(`<span class="tag o">${esc(l.close_reason)}</span>`);
+  }
+  const foot = `${on.has('agent') ? `<span class="who">${avatar(uName(l.agent_id), l.agent_id, 'sm')}${esc(uName(l.agent_id))}</span>` : '<span class="grow"></span>'}${badges.join('')}${on.has('task') ? (l.next_task ? `<span class="due ${ts}">${ico('clock', 's')}${fmtDue(T(l.next_task.due))}</span>` : !isClosed(l) ? '<span class="due faint">بدون متابعة</span>' : '') : ''}${on.has('value') && l.value ? `<span class="tag good num">${money(l.value)}</span>` : ''}`;
   return `<div class="kc${late ? ' late' : ''}" draggable="true" data-id="${l.id}">
-<div class="t"><b dir="auto">${esc(l.name)}</b>${l.unread ? `<span class="ubadge">${l.unread}</span>` : `<span class="tm">${ago(lastAct(l))}</span>`}</div>
-<div class="sub">${l.src === 'wa' ? ico('wa', 's') : l.src === 'fb' ? ico('fb', 's') : ico('phone', 's')}<span>${esc(l.campaign || l.form || SRC[l.src] || '')}</span></div>
-${l.last_msg_text ? `<div class="msg${l.last_msg_dir === 'in' ? ' in' : ''}" dir="auto">${l.last_msg_dir === 'out' ? 'أنت: ' : ''}${esc(l.last_msg_text)}</div>` : ''}
-${cardF.length || (l.tags || []).length ? `<div class="flds">${cardF.map((f) => `<span><i>${esc(f.n)}:</i> ${esc(cfList((l.cf || {})[f.id]).join('، '))}</span>`).join('')}${(l.tags || []).map((t) => `<span class="tag sec">${esc(t)}</span>`).join('')}</div>` : ''}
-<div class="ft"><span class="who">${avatar(uName(l.agent_id), l.agent_id, 'sm')}${esc(uName(l.agent_id))}</span>${badges.join('')}${l.next_task ? `<span class="due ${ts}">${ico('clock', 's')}${fmtDue(T(l.next_task.due))}</span>` : !isClosed(l) ? '<span class="due faint">بدون متابعة</span>' : ''}${l.value ? `<span class="tag good num">${money(l.value)}</span>` : ''}</div>
-<div class="qa">${l.phone ? `<button data-qcall="${l.id}" title="تسجيل مكالمة">${ico('phone', 's')}</button><a href="${waLink(l.phone)}" target="_blank" rel="noopener" title="فتح في واتساب">${ico('wa', 's')}</a>` : ''}<button data-qtask="${l.id}" title="متابعة جديدة">${ico('clock', 's')}</button></div>
+<div class="t"><b dir="auto">${esc(l.name)}</b>${l.unread ? `<span class="ubadge">${l.unread}</span>` : on.has('time') ? `<span class="tm">${ago(lastAct(l))}</span>` : ''}</div>
+${body}${/class="(who|tag|due)/.test(foot) ? `<div class="ft">${foot}</div>` : ''}
+${on.has('quick') ? `<div class="qa">${l.phone ? `<button data-qcall="${l.id}" title="تسجيل مكالمة">${ico('phone', 's')}</button><a href="${waLink(l.phone)}" target="_blank" rel="noopener" title="فتح في واتساب">${ico('wa', 's')}</a>` : ''}<button data-qtask="${l.id}" title="متابعة جديدة">${ico('clock', 's')}</button></div>` : ''}
 </div>`;
+}
+let CD = null; // card layout being edited
+function cardDialog() {
+  if (!CD) CD = structuredClone(cardCfg());
+  const els = cardEls(), name = Object.fromEntries(els.map((e) => [e[0], e[1]]));
+  const kindN = { line: 'سطر', chip: 'شارة', head: 'العنوان', foot: 'أسفل البطاقة', hover: 'عند المرور' };
+  const kind = Object.fromEntries(els.map((e) => [e[0], e[2]]));
+  const off = els.filter((e) => !CD.items.includes(e[0]));
+  const sample = [...LEADS].sort((a, b) => Object.keys(b.cf || {}).length + (b.tags || []).length + (b.last_msg_text ? 2 : 0) - (Object.keys(a.cf || {}).length + (a.tags || []).length + (a.last_msg_text ? 2 : 0)))[0];
+  const src = PREFS.card ? 'تخصيصك الشخصي' : S.card ? 'الافتراضي المعتمد للفريق' : 'الافتراضي';
+  dialog(`${dHead('تخصيص البطاقة', `اختر ما يظهر على بطاقة العميل في مسار المبيعات ورتّبه. المطبّق الآن: ${src}`)}
+<div class="db cdg"><div class="cdl">
+<div class="h">ظاهر على البطاقة <span class="faint">(${CD.items.length})</span></div>
+${CD.items.map((k, i) => `<div class="cdi on"><input type="checkbox" checked data-cdk="${esc(k)}"><span class="grow">${esc(name[k])}</span><small class="faint">${kindN[kind[k]]}</small><button class="ib xs" data-up="${i}" ${i ? '' : 'disabled'} aria-label="أعلى">↑</button><button class="ib xs" data-dn="${i}" ${i < CD.items.length - 1 ? '' : 'disabled'} aria-label="أسفل">↓</button></div>`).join('')}
+<div class="h" style="margin-top:10px">مخفي</div>
+${off.map((e) => `<label class="cdi"><input type="checkbox" data-cdk="${esc(e[0])}"><span class="grow">${esc(e[1])}</span><small class="faint">${kindN[e[2]]}</small></label>`).join('') || '<p class="sm faint">لا شيء</p>'}
+<label class="chk sm" style="margin-top:10px"><input type="checkbox" id="cdLab" ${CD.labels ? 'checked' : ''}> إظهار أسماء الحقول (مثل "المدينة:")</label>
+</div><div class="cdp"><div class="h">معاينة</div><div class="cdpv">${sample ? card(sample, CD) : '<p class="empty">لا يوجد عملاء للمعاينة</p>'}</div><p class="sm faint">الترتيب يطبَّق على الأسطر والشارات. المندوب والحالة والمتابعة والقيمة تبقى أسفل البطاقة.</p></div></div>
+<div class="df"><button class="btn pri" id="cdSave">حفظ لي</button>${isAdmin() ? '<button class="btn" id="cdTeam">اعتماد للفريق كله</button>' : ''}<button class="btn ghost" id="cdReset">استعادة الافتراضي</button><span class="grow"></span><button class="btn" data-close id="cdX">إلغاء</button></div>`, true);
+  bindClose();
+  const d = $('dlg');
+  $('cdX').onclick = () => { CD = null; closeDialog(); };
+  d.querySelector('[data-close].x')?.addEventListener('click', () => (CD = null));
+  d.querySelectorAll('[data-cdk]').forEach((c) => (c.onchange = () => { const k = c.dataset.cdk; CD.items = c.checked ? [...CD.items, k] : CD.items.filter((x) => x !== k); cardDialog(); }));
+  d.querySelectorAll('[data-up]').forEach((b) => (b.onclick = () => { const i = +b.dataset.up; [CD.items[i - 1], CD.items[i]] = [CD.items[i], CD.items[i - 1]]; cardDialog(); }));
+  d.querySelectorAll('[data-dn]').forEach((b) => (b.onclick = () => { const i = +b.dataset.dn; [CD.items[i + 1], CD.items[i]] = [CD.items[i], CD.items[i + 1]]; cardDialog(); }));
+  $('cdLab').onchange = (e) => { CD.labels = e.target.checked; cardDialog(); };
+  const done = (msg) => { CD = null; closeDialog(); toast(msg); render(); };
+  $('cdSave').onclick = async () => { PREFS.card = CD; await tryApi(() => api('/api/me/prefs', { method: 'PUT', body: { card: CD } })); done('تم حفظ شكل البطاقة ✓'); };
+  if ($('cdTeam')) $('cdTeam').onclick = async () => { const c = CD; PREFS.card = null; await tryApi(() => api('/api/me/prefs', { method: 'PUT', body: { card: null } })); await tryApi(() => api('/api/settings', { method: 'PUT', body: { card: c } })); S.card = c; done('أصبح هذا الشكل الافتراضي للفريق ✓'); };
+  $('cdReset').onclick = () => { CD = structuredClone((PREFS.card && S.card) || CARD_BUILTIN()); cardDialog(); };
 }
 function boardView(L) {
   const col = (s) => {
@@ -105,7 +169,7 @@ function boardView(L) {
     const v = c.reduce((a, l) => a + (l.value || 0), 0);
     const lim = LV.more[s.id] || 60;
     return `<div class="col${isClosedId(s.id) ? ' closed' : ''}" data-st="${esc(s.id)}" style="--c:${stC(s.id)}"><div class="ch"><div class="t"><b>${esc(s.n)}</b><span class="n">${c.length}</span><button class="add" data-addst="${esc(s.id)}" title="عميل جديد في هذه المرحلة">${ico('plus', 's')}</button></div><div class="s">${v ? `<span class="num">${money(v)}</span>` : ''}${s.sla ? `<span>${esc(s.sla)}</span>` : ''}</div></div>
-<div class="cards">${c.slice(0, lim).map(card).join('') || '<p class="empty" style="padding:16px 4px">لا يوجد</p>'}${c.length > lim ? `<button class="btn sm ghost" data-more="${esc(s.id)}">عرض ${Math.min(60, c.length - lim)} أيضاً</button>` : ''}</div></div>`;
+<div class="cards">${c.slice(0, lim).map((l) => card(l)).join('') || '<p class="empty" style="padding:16px 4px">لا يوجد</p>'}${c.length > lim ? `<button class="btn sm ghost" data-more="${esc(s.id)}">عرض ${Math.min(60, c.length - lim)} أيضاً</button>` : ''}</div></div>`;
   };
   const cs = closedStages(), all = leadsBase();
   const closed = LV.showClosed || closedFilterUsed() ? cs.map(col).join('')
@@ -243,6 +307,7 @@ B.leads = (v) => {
   on('vwDel', () => { lvMenu = ''; updateView(true); });
   v.querySelectorAll('[data-col]').forEach((c) => (c.onchange = () => { const k = c.dataset.col; LV.cols = c.checked ? [...LV.cols, k] : LV.cols.filter((x) => x !== k); saveLV(); render(); }));
   on('colReset', () => { LV.cols = [...DEF_COLS]; saveLV(); render(); });
+  const cdb = $('lvCard'); if (cdb) cdb.onclick = () => { CD = null; cardDialog(); };
   const cl = $('lvClosed'); if (cl) cl.onchange = () => { LV.showClosed = cl.checked; saveLV(); render(); };
   v.querySelectorAll('[data-open-closed]').forEach((c) => (c.onclick = () => { LV.showClosed = true; saveLV(); render(); }));
   on('lvExport', () => exportCsv(LV.mode === 'list' && LV.sel.size ? LEADS.filter((l) => LV.sel.has(l.id)) : leadsList()));

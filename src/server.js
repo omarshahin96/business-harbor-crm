@@ -61,7 +61,19 @@ async function getLead(req) {
   if (!l || !canSee(req.user, l)) throw Object.assign(new Error('العميل غير موجود'), { status: 404 });
   return l;
 }
-const publicSettings = (s) => ({ ...s, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } });
+const publicSettings = (s) => { const { brandLogo, brandMark, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
+
+// ---------- brand logo (public: the login screen needs it) ----------
+const sendImg = (key) => wrap(async (req, res) => {
+  const s = await getSettings();
+  const m = /^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,(.+)$/.exec(s[key] || '');
+  if (!m) return res.status(404).end();
+  res.set('Content-Type', m[1]).set('Cache-Control', 'no-cache').set('X-Content-Type-Options', 'nosniff');
+  if (m[1] === 'image/svg+xml') res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+  res.send(Buffer.from(m[2], 'base64'));
+});
+app.get('/brand/logo', sendImg('brandLogo'));
+app.get('/brand/mark', sendImg('brandMark'));
 
 // ---------- bootstrap / live ----------
 app.get('/api/bootstrap', wrap(async (req, res) => {
@@ -339,8 +351,18 @@ app.delete('/api/hooks/:id', admin, wrap(async (req, res) => { await q('DELETE F
 app.post('/api/hooks/:id/test', admin, wrap(async (req, res) => res.json({ status: await hooks.test(req.params.id) })));
 
 // ---------- settings & users (admin) ----------
+app.put('/api/brand', admin, wrap(async (req, res) => {
+  const ok = (d) => typeof d === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(d) && d.length < 700000;
+  if (!ok(req.body.logo) || !ok(req.body.mark)) return res.status(400).json({ error: 'صورة غير صالحة أو كبيرة جداً (الحد 500 كيلوبايت)' });
+  await setSetting('brandLogo', req.body.logo); await setSetting('brandMark', req.body.mark); await setSetting('brandV', Date.now());
+  emit('settings', {}, () => true); res.json({ ok: true });
+}));
+app.delete('/api/brand', admin, wrap(async (req, res) => {
+  await q("DELETE FROM settings WHERE key IN ('brandLogo','brandMark','brandV')");
+  emit('settings', {}, () => true); res.json({ ok: true });
+}));
 app.put('/api/settings', admin, wrap(async (req, res) => {
-  const allowed = ['stages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate', 'lostReasons', 'junkReasons', 'dedupe', 'views'];
+  const allowed = ['stages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate', 'lostReasons', 'junkReasons', 'dedupe', 'views', 'card'];
   for (const k of allowed) if (req.body[k] !== undefined) await setSetting(k, req.body[k]);
   emit('settings', {}, () => true);
   res.json(publicSettings(await getSettings()));

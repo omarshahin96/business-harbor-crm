@@ -4,7 +4,7 @@
 const DICT = {};
 const NUMX = /\d+(?:[.,]\d+)*/g;
 const ARX = /[؀-ۿ][؀-ۿ\s،؟:.\-/…%0-9]*[؀-ۿ]|[؀-ۿ]/g;
-const normKey = (s) => s.trim().replace(NUMX, '{n}').replace(/\s+/g, ' ').replace(/[.:؟?!،؛]+$/, '');
+const normKey = (s) => s.trim().replace(NUMX, '{n}').replace(/\s+/g, ' ').replace(/[\s.:؟?!،؛✓]+$/, '');
 function addDict(map) { for (const [k, v] of Object.entries(map || {})) { const nk = normKey(k); if (nk && v != null && !(nk in DICT)) DICT[nk] = v; } }
 if (typeof I18N_EXTRA !== 'undefined') addDict(I18N_EXTRA);
 if (typeof I18N_EN !== 'undefined') addDict(I18N_EN);
@@ -13,7 +13,8 @@ function lk(s) {
   if (v == null) return null;
   const nums = s.match(NUMX) || []; let i = 0;
   const out = v.replace(/\{n\}/g, () => nums[i++] ?? '');
-  return /[.!?]$/.test(out) && !/[.!؟]\s*$/.test(s) ? out.slice(0, -1) : out;
+  let o = /\s*✓$/.test(out) && !s.includes('✓') ? out.replace(/\s*✓$/, '') : out;
+  return /[.!?]$/.test(o) && !/[.!؟]\s*$/.test(s) ? o.slice(0, -1) : o;
 }
 function trSeg(seg) {
   const hit = lk(seg); if (hit != null) return hit;

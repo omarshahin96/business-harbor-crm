@@ -1263,6 +1263,19 @@ const I18N_EN = {
 "وصلت إلى الحد الأقصى": "Limit reached"
 };
 const I18N_EXTRA = {
+  'شعار الشركة': 'Company logo', 'يظهر في القائمة الجانبية وشاشة الدخول وأيقونة المتصفح': 'Shown in the side menu, the login screen and the browser tab icon',
+  'ارفع الشعار الكامل (PNG أو SVG أو JPG، يُفضَّل بخلفية شفافة)، ويُقصّ الرمز تلقائياً للقائمة المصغّرة': 'Upload the full logo (PNG, SVG or JPG, ideally transparent); the symbol is cropped automatically for the collapsed menu',
+  'لا يوجد شعار مرفوع': 'No logo uploaded', 'موضع الرمز في الشعار': 'Symbol position in logo', 'يمين': 'Right', 'يسار': 'Left', 'الشعار كله رمز': 'Whole logo is the symbol',
+  'تغيير الشعار': 'Change logo', 'رفع الشعار': 'Upload logo', 'إزالة': 'Remove', 'تم رفع الشعار ✓': 'Logo uploaded ✓', 'اضغط مرة أخرى للتأكيد': 'Click again to confirm', 'تعذّر قراءة الصورة': "Couldn't read the image", 'الصورة فارغة': 'The image is empty',
+  'تخصيص البطاقة': 'Customize card', 'المصدر والحملة': 'Source & campaign', 'آخر رسالة': 'Last message', 'المجموعة الإعلانية': 'Ad set', 'الإعلان': 'Ad', 'النموذج': 'Form',
+  'تاريخ الدخول': 'Date in', 'وقت الرد الأول': 'First reply time', 'آخر نشاط': 'Last activity', 'شارات الحالة': 'Status badges', 'المتابعة القادمة': 'Next follow-up',
+  'أزرار سريعة عند المرور': 'Quick buttons on hover', 'سطر': 'Line', 'شارة': 'Chip', 'العنوان': 'Title', 'أسفل البطاقة': 'Card footer', 'عند المرور': 'On hover',
+  'ظاهر على البطاقة': 'Shown on card', 'مخفي': 'Hidden', 'لا شيء': 'Nothing', 'معاينة': 'Preview', 'إظهار أسماء الحقول (مثل "المدينة:")': 'Show field names (e.g. "City:")',
+  'اختر ما يظهر على بطاقة العميل في مسار المبيعات ورتّبه. المطبّق الآن': 'Choose and order what shows on a lead card in the pipeline. Applied now',
+  'تخصيصك الشخصي': 'your personal layout', 'الافتراضي المعتمد للفريق': 'team default', 'الافتراضي': 'default',
+  'الترتيب يطبَّق على الأسطر والشارات. المندوب والحالة والمتابعة والقيمة تبقى أسفل البطاقة': 'Order applies to lines and chips. Rep, status, follow-up and value stay in the card footer',
+  'حفظ لي': 'Save for me', 'اعتماد للفريق كله': 'Apply to whole team', 'استعادة الافتراضي': 'Restore default', 'تم حفظ شكل البطاقة ✓': 'Card layout saved ✓',
+  'أصبح هذا الشكل الافتراضي للفريق ✓': 'This is now the team default ✓', 'لا يوجد عملاء للمعاينة': 'No leads to preview', 'دخل': 'In', 'الرد الأول': 'First reply', 'أعلى': 'Up', 'أسفل': 'Down',
   'عرض {n} عميل محتمل': 'Show {n} leads', 'عميل صالح': 'valid leads', 'عميل محتمل صالح': 'valid leads',
   'المحادثات القديمة': 'Old chats', 'لم تُستورد': 'not imported', 'مستوردة': 'Imported', 'كلها مستوردة': 'All imported', 'تحديد الكل': 'Select all',
   'استيراد {n} كعملاء': 'Import {n} as leads', 'استيراد كعملاء': 'Import as leads', 'إخفاء من القائمة': 'Hide from list', 'فتح العميل': 'Open lead',

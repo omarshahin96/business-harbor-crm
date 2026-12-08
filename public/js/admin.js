@@ -12,7 +12,8 @@ ${USERS.map((u) => { const w = WA.find((x) => x.uid === u.id); return `<tr><td><
 <td><input type="checkbox" data-up="${u.id}"${u.in_pool ? ' checked' : ''} aria-label="في التوزيع"></td><td class="n"><input type="number" min="1" max="10" data-uw="${u.id}" value="${u.weight || 1}" style="width:64px"></td><td><select data-ul="${u.id}">${opt([['ar', 'العربية'], ['tr', 'التركية'], ['en', 'الإنجليزية']], u.lang)}</select></td>
 <td>${w?.status === 'open' ? '<span class="tag good">متصل</span>' : '<span class="tag o">غير متصل</span>'}</td><td><input type="checkbox" data-ua="${u.id}"${u.active ? ' checked' : ''}${u.id === ME.id ? ' disabled' : ''} aria-label="نشط"></td><td><button class="btn xs" data-upw="${u.id}">${ico('key', 's')}كلمة المرور</button></td></tr>`; }).join('')}</tbody></table></div>`)
     + `<div style="height:14px"></div>` + scard('إضافة عضو', '', `<form id="uAdd" class="row wrap"><input id="nuN" placeholder="الاسم" required><input id="nuE" type="email" dir="ltr" placeholder="email@example.com" required><input id="nuP" type="text" dir="ltr" placeholder="كلمة المرور (8 أحرف أو أكثر)" required minlength="8"><select id="nuR">${opt([['agent', 'مندوب مبيعات'], ['admin', 'مدير']], 'agent')}</select><select id="nuL">${opt([['ar', 'العربية'], ['tr', 'التركية'], ['en', 'الإنجليزية']], 'ar')}</select><button class="btn pri">${ico('plus', 's')}إضافة</button></form>`)
-    + `<div style="height:14px"></div>` + scard('بيانات تجريبية', 'عملاء ومحادثات وملاحظات ومهام وهمية لتجربة النظام. لا تؤثر على العملاء الحقيقيين ويمكن حذفها بضغطة.', `<div class="row wrap"><button class="btn" id="demoAdd">${ico('plus', 's')}إضافة بيانات تجريبية</button><button class="btn danger" id="demoDel">${ico('trash', 's')}حذف البيانات التجريبية</button></div>`),
+    + `<div style="height:14px"></div>` + scard('بيانات تجريبية', 'عملاء ومحادثات وملاحظات ومهام وهمية لتجربة النظام. لا تؤثر على العملاء الحقيقيين ويمكن حذفها بضغطة.', `<div class="row wrap"><button class="btn" id="demoAdd">${ico('plus', 's')}إضافة بيانات تجريبية</button><button class="btn danger" id="demoDel">${ico('trash', 's')}حذف البيانات التجريبية</button></div>`)
+    + `<div style="height:14px"></div>` + scard('شعار الشركة', 'يظهر في القائمة الجانبية وشاشة الدخول وأيقونة المتصفح. ارفع الشعار الكامل (PNG أو SVG أو JPG، يُفضَّل بخلفية شفافة)، ويُقصّ الرمز تلقائياً للقائمة المصغّرة.', `<div class="brandup"><div class="pv">${S.brand ? `<span class="w"><img src="/brand/logo?v=${S.brand.v}" alt=""></span><span class="d"><img src="/brand/mark?v=${S.brand.v}" alt=""></span>` : '<span class="sm faint">لا يوجد شعار مرفوع</span>'}</div><span class="grow"></span><label class="sm">موضع الرمز في الشعار <select id="brPos">${opt([['right', 'يمين'], ['left', 'يسار'], ['all', 'الشعار كله رمز']], 'right')}</select></label><label class="btn pri">${ico('plus', 's')}${S.brand ? 'تغيير الشعار' : 'رفع الشعار'}<input type="file" id="brFile" accept="image/png,image/svg+xml,image/jpeg,image/webp" hidden></label>${S.brand ? `<button class="btn danger" id="brDel">${ico('trash', 's')}إزالة</button>` : ''}</div>`),
   dist: () => `<div class="g2">${scard('طريقة التوزيع', 'لمن يذهب العميل الجديد؟', `<div class="opts">${[['rr', 'بالتناوب', 'كل عميل لمندوب المبيعات صاحب الدور'], ['weighted', 'بالوزن', 'حسب الوزن الذي تحدده لكل مندوب في تبويب الفريق'], ['load', 'الأقل ضغطاً', 'لمندوب المبيعات صاحب أقل عدد من العملاء المفتوحين']].map(([k, n, d]) => `<label class="opt"><input type="radio" name="meth" value="${k}"${S.method === k ? ' checked' : ''}><span><b>${n}</b><small>${d}</small></span></label>`).join('')}</div>`)}
 ${scard('المهلة والتكرار', '', `<div class="form"><label class="f"><span>مهلة الرد الأول (دقيقة)</span><input type="number" id="sla" value="${S.sla}" min="1" style="width:110px"><small>بعدها تتحول البطاقة إلى اللون الأحمر ويصل تنبيه.</small></label>
 <label class="chk"><input type="checkbox" id="waAuto"${S.waAutoCreate ? ' checked' : ''}> أي رقم جديد يراسل واتساب مندوب المبيعات يُنشأ له عميل محتمل تلقائياً</label>
@@ -85,6 +86,15 @@ B.settings = (v) => {
     bindClose(); $('pwF').onsubmit = async (e) => { e.preventDefault(); await pu(u.id, { password: $('pwI').value }, 'تم تغيير كلمة المرور'); closeDialog(); };
   }));
   on('uAdd', 'onsubmit', async (e) => { e.preventDefault(); const r = await tryApi(() => api('/api/users', { method: 'POST', body: { name: $('nuN').value.trim(), email: $('nuE').value.trim(), password: $('nuP').value, role: $('nuR').value, lang: $('nuL').value } }), 'تمت إضافة العضو'); if (r) refresh(); });
+  on('brFile', 'onchange', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const r = await brandFromFile(f, $('brPos').value);
+      const ok = await tryApi(() => api('/api/brand', { method: 'PUT', body: r }));
+      if (ok) { toast('تم رفع الشعار ✓'); setTimeout(() => location.reload(), 600); }
+    } catch (err) { toast(err.message || 'تعذّر قراءة الصورة', true); }
+  });
+  on('brDel', 'onclick', async (e) => { const b = e.currentTarget; if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'اضغط مرة أخرى للتأكيد'; return; } if (await tryApi(() => api('/api/brand', { method: 'DELETE' }))) location.reload(); });
   on('demoAdd', 'onclick', async () => { const r = await tryApi(() => api('/api/demo', { method: 'POST' })); if (r) { toast(r.added ? `تمت إضافة ${r.added} عميل تجريبي` : 'البيانات التجريبية موجودة بالفعل'); refresh(); } });
   on('demoDel', 'onclick', async (e) => { const b = e.currentTarget; if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'متأكد؟ اضغط مرة أخرى'; return; } const r = await tryApi(() => api('/api/demo', { method: 'DELETE' })); if (r) { toast(`تم حذف ${r.removed} عميل تجريبي`); refresh(); } });
   // api keys
@@ -220,3 +230,40 @@ B.integrations = (v) => {
   if (f) f.onsubmit = async (e) => { e.preventDefault(); const r = await tryApi(() => api('/api/fb/connect', { method: 'POST', body: { pageId: $('fbPage').value.trim(), token: $('fbTok').value.trim(), backfillDays: +$('fbBack').value } }), 'تم ربط الصفحة'); if (r) { FBF = null; await refresh(); } };
 };
 function setWA(w) { const i = WA.findIndex((x) => x.uid === w.uid); if (i >= 0) WA[i] = w; else WA.push(w); if (view === 'integrations' || (view === 'settings' && setTab === 'team')) render(); }
+
+// Read an uploaded logo, trim its empty margins, and cut out the symbol for the small spots (collapsed menu, tab icon).
+async function brandFromFile(file, pos) {
+  if (file.size > 5e6) throw new Error('الملف كبير جداً');
+  const url = URL.createObjectURL(file);
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('تعذّر قراءة الصورة')); i.src = url; });
+  const W0 = img.naturalWidth || 1200, H0 = img.naturalHeight || 300, sc = Math.min(1, 2400 / Math.max(W0, H0)) || 1;
+  const c = document.createElement('canvas'); c.width = Math.round(W0 * sc); c.height = Math.round(H0 * sc);
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+  const { data, width: W, height: H } = x.getImageData(0, 0, c.width, c.height);
+  const ink = (i) => data[i + 3] > 24 && !(data[i] > 238 && data[i + 1] > 238 && data[i + 2] > 238);
+  const colInk = new Uint8Array(W), rowInk = new Uint8Array(H);
+  for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) if (ink((yy * W + xx) * 4)) { colInk[xx] = 1; rowInk[yy] = 1; }
+  let x0 = colInk.indexOf(1), x1 = colInk.lastIndexOf(1), y0 = rowInk.indexOf(1), y1 = rowInk.lastIndexOf(1);
+  if (x0 < 0) throw new Error('الصورة فارغة');
+  const crop = (sx, sy, sw, sh, maxH, square) => {
+    const pad = Math.round(Math.max(sw, sh) * 0.04), w = sw + pad * 2, h = sh + pad * 2;
+    const S2 = square ? Math.max(w, h) : 0, cw = square ? S2 : w, ch = square ? S2 : h;
+    const k = Math.min(1, maxH / ch), o = document.createElement('canvas'); o.width = Math.round(cw * k); o.height = Math.round(ch * k);
+    o.getContext('2d').drawImage(c, sx, sy, sw, sh, ((cw - sw) / 2) * k, ((ch - sh) / 2) * k, sw * k, sh * k);
+    return o.toDataURL('image/png');
+  };
+  const logo = crop(x0, y0, x1 - x0 + 1, y1 - y0 + 1, 200, false);
+  // the symbol: from the chosen edge inward until a clear vertical gap (the space before the wordmark)
+  let mx0 = x0, mx1 = x1;
+  if (pos !== 'all') {
+    const gap = Math.max(4, Math.round((y1 - y0) * 0.06)), dir = pos === 'left' ? 1 : -1;
+    let i = pos === 'left' ? x0 : x1, run = 0, last = i;
+    for (; i >= x0 && i <= x1; i += dir) { if (colInk[i]) { run = 0; last = i; } else if (++run >= gap) break; }
+    if (pos === 'left') mx1 = last; else mx0 = last;
+  }
+  let my0 = H, my1 = -1;
+  for (let yy = y0; yy <= y1; yy++) for (let xx = mx0; xx <= mx1; xx++) if (ink((yy * W + xx) * 4)) { if (yy < my0) my0 = yy; my1 = yy; break; }
+  if (my1 < 0) { my0 = y0; my1 = y1; }
+  const mark = crop(mx0, my0, mx1 - mx0 + 1, my1 - my0 + 1, 128, true);
+  return { logo, mark };
+}
