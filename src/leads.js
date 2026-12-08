@@ -164,6 +164,7 @@ export async function createLead(data, { by = null, distribute = true, dedupe = 
 export const leadSummarySQL = `
   SELECT l.id,l.name,l.phone,l.email,l.src,l.campaign,l.adset,l.ad,l.form,l.stage,l.agent_id,l.value::float AS value,l.tags,l.cf,
     l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.last_call_at,l.answers,l.won_at,l.lost_at,l.notes,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
+    (l.wa_jid LIKE '%@lid' AND coalesce(l.phone,'')='') AS pn_hidden,
     (SELECT json_build_object('id',t.id,'text',t.text,'due',t.due_at,'assignee',t.assignee) FROM tasks t
       WHERE t.lead_id=l.id AND NOT t.done ORDER BY t.due_at LIMIT 1) AS next_task
   FROM leads l`;

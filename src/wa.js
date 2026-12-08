@@ -64,6 +64,7 @@ async function handleMessage(uid, sock, m, type = 'notify') {
   if (body == null) return;
   const fromMe = !!m.key.fromMe;
   const phone = await phoneOf(sock, m.key);
+  if (jid.endsWith('@lid') && !fromMe) console.log('wa lid msg', uid, 'number sent:', !!(m.key.remoteJidAlt || m.key.senderPn), 'resolved:', !!phone);
   const skip = (why) => console.log('wa skip', uid, why, jid.split('@')[1] || '');
   const ts = new Date((Number(m.messageTimestamp) || Date.now() / 1000) * 1000);
 
@@ -186,11 +187,12 @@ const pnOf = (j) => (j && j.endsWith('@s.whatsapp.net') ? j.split('@')[0].split(
 
 export async function ingestHistory(uid, { chats = [], contacts = [], messages = [], lidPnMappings = [] }, sock = null) {
   const lid2pn = new Map(lidPnMappings.map((x) => [x.lid, x.pn]));
+  for (const { lid, pn } of lidPnMappings) if (lid && pn) await attachPhone(lid, pn.split('@')[0].split(':')[0]).catch(() => {});
   const names = new Map();
   for (const c of contacts) {
     const nm = c.name || c.notify || c.verifiedName;
     for (const id of [c.id, c.lid, c.phoneNumber]) if (id && nm) names.set(id, nm);
-    if (c.lid && c.phoneNumber) lid2pn.set(c.lid, c.phoneNumber);
+    if (c.lid && c.phoneNumber) { lid2pn.set(c.lid, c.phoneNumber); await attachPhone(c.lid, c.phoneNumber.split('@')[0].split(':')[0]).catch(() => {}); }
   }
   const phoneFor = async (jid, key) => {
     let p = pnOf(jid) || pnOf(key?.remoteJidAlt) || pnOf(lid2pn.get(jid));
@@ -383,6 +385,19 @@ export async function send(uid, lead, text) {
   s.sent.push(now);
   return { waId: res?.key?.id, jid };
 }
+
+// every 10 minutes: hidden-number leads whose number may have become known since (contact sync, later messages)
+setInterval(async () => {
+  try {
+    const rows = await all("SELECT DISTINCT wa_jid, wa_user FROM leads WHERE wa_jid LIKE '%@lid' AND coalesce(phone,'')='' LIMIT 200");
+    for (const r of rows) {
+      const s = sessions.get(r.wa_user);
+      if (!s?.sock || s.status !== 'open') continue;
+      const pn = await s.sock.signalRepository?.lidMapping?.getPNForLID(r.wa_jid).catch(() => null);
+      if (pn) await attachPhone(r.wa_jid, pn.split('@')[0].split(':')[0]);
+    }
+  } catch (e) { console.error('wa lid retry', e.message); }
+}, 10 * 60 * 1000).unref();
 
 export function bootAll() {
   const base = path.join(DATA_DIR, 'wa');

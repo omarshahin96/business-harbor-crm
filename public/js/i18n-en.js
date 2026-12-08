@@ -1263,6 +1263,8 @@ const I18N_EN = {
 "وصلت إلى الحد الأقصى": "Limit reached"
 };
 const I18N_EXTRA = {
+  'الرقم مخفي من واتساب': 'Number hidden by WhatsApp', 'رقم مخفي': 'Hidden number', 'مخفي من واتساب، اكتبه يدوياً': 'Hidden by WhatsApp, type it in',
+  'العميل أخفى رقمه في واتساب. يظهر تلقائياً إذا أرسله واتساب لاحقاً، أو اطلبه منه واكتبه في خانة الرقم': 'The client hid their number on WhatsApp. It fills in automatically if WhatsApp shares it later; otherwise ask for it and type it in the number field',
   'بالإنجليزية': 'In English', 'الموقع الإلكتروني': 'Website',
   'أُضيف رقم الهاتف من واتساب': 'Phone number added from WhatsApp', 'الاسم من واتساب': 'Name from WhatsApp', 'حساب واتساب للأعمال': 'WhatsApp Business account',
   'دُمجت محادثة واتساب مع هذا العميل بعد ظهور رقمه': 'WhatsApp chat merged into this lead once the number was revealed',

@@ -99,7 +99,7 @@ app.get('/api/leads/:id', wrap(async (req, res) => {
     all('SELECT * FROM tasks WHERE lead_id=$1 ORDER BY done, due_at', [l.id]),
     all('SELECT * FROM activity WHERE lead_id=$1 ORDER BY id DESC LIMIT 200', [l.id]),
   ]);
-  res.json({ ...l, value: Number(l.value), messages, tasks, activity, wa_open: wa.isOpen(l.agent_id) || wa.isOpen(l.wa_user) });
+  res.json({ ...l, pn_hidden: !!(l.wa_jid && l.wa_jid.endsWith('@lid') && !l.phone), value: Number(l.value), messages, tasks, activity, wa_open: wa.isOpen(l.agent_id) || wa.isOpen(l.wa_user) });
 }));
 app.post('/api/leads', wrap(async (req, res) => {
   const b = req.body;

@@ -94,7 +94,7 @@ function cardPart(l, k, labels) {
   const chip = (n, v, cls = '') => (v === '' || v == null ? '' : `<span class="${cls}">${labels && n ? `<i>${esc(n)}:</i> ` : ''}${v}</span>`);
   if (k === 'src') return `<div class="sub">${l.src === 'wa' ? ico('wa', 's') : l.src === 'fb' ? ico('fb', 's') : ico('phone', 's')}<span>${esc(l.campaign || l.form || SRC[l.src] || '')}</span></div>`;
   if (k === 'msg') return l.last_msg_text ? `<div class="msg${l.last_msg_dir === 'in' ? ' in' : ''}" dir="auto">${l.last_msg_dir === 'out' ? 'أنت: ' : ''}${esc(l.last_msg_text)}</div>` : '';
-  if (k === 'phone') return l.phone ? chip('', `<bdi dir="ltr">+${esc(l.phone)}</bdi>`) : '';
+  if (k === 'phone') return l.phone ? chip('', `<bdi dir="ltr">+${esc(l.phone)}</bdi>`) : l.pn_hidden ? '<span class="tag warn">رقم مخفي</span>' : '';
   if (k === 'email') return chip('', l.email ? `<bdi dir="ltr">${esc(l.email)}</bdi>` : '');
   if (['campaign', 'adset', 'ad', 'form'].includes(k)) return chip(cardEls().find((e) => e[0] === k)[1], l[k] ? esc(l[k]) : '');
   if (k === 'created') return chip('دخل', dShort(l.created_at));

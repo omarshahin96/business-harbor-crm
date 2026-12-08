@@ -37,7 +37,7 @@ function drawLead() {
   el.innerHTML = `<div class="lph"><div class="r1">
 ${avatar(l.name, undefined, 'lg')}
 <div class="nm"><h2><span dir="auto">${esc(l.name)}</span>${stTag(l.stage)}${l.close_reason ? `<span class="tag ${k === 'lost' ? 'bad' : 'o'}">${esc(l.close_reason)}</span>` : ''}${(l.tags || []).map((t) => `<span class="tag sec">${esc(t)}</span>`).join('')}</h2>
-<div class="meta">${l.phone ? `<a data-copy="+${esc(l.phone)}" title="نسخ الرقم">${ico('phone', 's')}${phoneH(l.phone)}</a><a href="${waLink(l.phone)}" target="_blank" rel="noopener">${ico('wa', 's')}واتساب</a>` : '<span>بدون رقم</span>'}${l.email ? `<a href="mailto:${esc(l.email)}">${ico('mail', 's')}<bdi dir="ltr">${esc(l.email)}</bdi></a>` : ''}<span>${esc(SRC[l.src] || l.src)}${l.campaign ? ' · ' + esc(l.campaign) : ''}</span><span>${avatar(uName(l.agent_id), l.agent_id, 'sm')} ${esc(uName(l.agent_id))}</span><span>دخل ${dt(l.created_at)}</span></div></div>
+<div class="meta">${l.phone ? `<a data-copy="+${esc(l.phone)}" title="نسخ الرقم">${ico('phone', 's')}${phoneH(l.phone)}</a><a href="${waLink(l.phone)}" target="_blank" rel="noopener">${ico('wa', 's')}واتساب</a>` : l.pn_hidden ? '<span class="tag warn" title="العميل أخفى رقمه في واتساب. يظهر تلقائياً إذا أرسله واتساب لاحقاً، أو اطلبه منه واكتبه في خانة الرقم.">الرقم مخفي من واتساب</span>' : '<span>بدون رقم</span>'}${l.email ? `<a href="mailto:${esc(l.email)}">${ico('mail', 's')}<bdi dir="ltr">${esc(l.email)}</bdi></a>` : ''}<span>${esc(SRC[l.src] || l.src)}${l.campaign ? ' · ' + esc(l.campaign) : ''}</span><span>${avatar(uName(l.agent_id), l.agent_id, 'sm')} ${esc(uName(l.agent_id))}</span><span>دخل ${dt(l.created_at)}</span></div></div>
 <div class="acts">
 ${k === 'open' ? `<button class="btn" id="lpCall">${ico('phone', 's')}اتصلت${l.attempts ? ` <span class="k">${l.attempts}/3</span>` : ''}</button>` : ''}
 <button class="btn" id="lpTask">${ico('clock', 's')}متابعة</button>
@@ -72,7 +72,7 @@ function detailsHTML(l) {
   const journey = [['دخل', l.created_at], ['أول تواصل', l.reached?.contacted], ...S.stages.filter((s) => s.id !== 'new').map((s) => [s.n, l.reached?.[s.id]])].filter((x) => x[1]);
   return `<div class="sec"><h4>البيانات</h4><div class="fl">
 <span>الاسم</span><input data-lf="name" value="${esc(l.name)}" dir="auto">
-<span>الرقم</span><input data-lf="phone" dir="ltr" value="${esc(l.phone || '')}" placeholder="—">
+<span>الرقم</span><input data-lf="phone" dir="ltr" value="${esc(l.phone || '')}" placeholder="${l.pn_hidden ? 'مخفي من واتساب، اكتبه يدوياً' : '—'}">
 <span>البريد الإلكتروني</span><input data-lf="email" dir="ltr" type="email" value="${esc(l.email || '')}" placeholder="—">
 <span>المندوب</span>${isAdmin() ? `<select data-lf="agent_id">${opt(agents().map((a) => [a.id, a.name]), l.agent_id, l.agent_id ? null : 'غير موزّع')}</select>` : `<span class="ro">${esc(uName(l.agent_id))}</span>`}
 <span>القيمة</span><input data-lf="value" type="number" value="${l.value || ''}" placeholder="—">
