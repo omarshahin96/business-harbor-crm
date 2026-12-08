@@ -1,16 +1,18 @@
 // core: state, api, helpers, field catalogue and the advanced filter engine (shared by every page)
 const $ = (id) => document.getElementById(id);
+const LANG = (() => { try { return JSON.parse(localStorage.getItem('bh5.lang')) || 'ar'; } catch { return 'ar'; } })();
+const LOC = LANG === 'en' ? 'en-GB' : 'ar-EG';
 const MIN = 60000, H = 60 * MIN, D = 24 * H;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const T = (x) => (x ? new Date(x).getTime() : 0);
-const SRC = { fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'يدوي', api: 'API / الموقع' };
+const SRC = { fb: 'نموذج فيسبوك', wa: 'واتساب', manual: 'يدوي', api: 'API / الموقع' };
 const SRCT = { fb: 'pri', wa: 'good', manual: '', api: 'sec' };
-const FT = { text: 'نص', longtext: 'نص طويل', number: 'رقم', money: 'مبلغ', date: 'تاريخ', select: 'قائمة', multi: 'اختيار متعدد', bool: 'نعم / لا', phone: 'رقم تليفون', url: 'لينك' };
+const FT = { text: 'نص', longtext: 'نص طويل', number: 'رقم', money: 'مبلغ', date: 'تاريخ', select: 'قائمة', multi: 'اختيار متعدد', bool: 'نعم / لا', phone: 'رقم هاتف', url: 'رابط' };
 const STC = { new: '#26488A', noans: '#b7791f', interested: '#6E3287', meeting: '#0b7285', proposal: '#4338ca', won: '#16824b', lost: '#c63535', junk: '#8b91a8' };
 const PAL = ['#26488A', '#6E3287', '#0b7285', '#b7791f', '#4338ca', '#c2410c', '#0f766e', '#9d174d', '#4d7c0f', '#7c3aed'];
 const KC = { open: '#26488A', won: '#16824b', lost: '#c63535', junk: '#8b91a8' };
 const KN = { open: 'مفتوحة', won: 'تعاقد', lost: 'خسارة', junk: 'غير صالح' };
-const TTYPE = { call: ['مكالمة', 'phone'], whatsapp: ['واتساب', 'wa'], meeting: ['اجتماع', 'users'], followup: ['متابعة', 'clock'], docs: ['أوراق / ملفات', 'note'], other: ['تاني', 'flag'] };
+const TTYPE = { call: ['مكالمة', 'phone'], whatsapp: ['واتساب', 'wa'], meeting: ['اجتماع', 'users'], followup: ['متابعة', 'clock'], docs: ['مستندات / ملفات', 'note'], other: ['أخرى', 'flag'] };
 const TPRI = { high: 'عالية', normal: 'عادية', low: 'منخفضة' };
 const ico = (n, c = '') => `<svg class="i ${c}"><use href="#i-${n}"/></svg>`;
 const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('bh5.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('bh5.' + k, JSON.stringify(v)); } catch {} } };
@@ -23,8 +25,8 @@ const V = {}, B = {}; // views and their binders
 async function api(path, opts = {}) {
   const r = await fetch(path, { method: opts.method || 'GET', headers: opts.body ? { 'Content-Type': 'application/json' } : {}, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error(j.error || 'سجّل دخول'); }
-  if (!r.ok) throw Object.assign(new Error(j.error || 'حصل خطأ'), { data: j, status: r.status });
+  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error(j.error || 'سجّل الدخول'); }
+  if (!r.ok) throw Object.assign(new Error(j.error || 'حدث خطأ'), { data: j, status: r.status });
   return j;
 }
 const toast = (t, bad) => { const e = $('toast'); e.textContent = t; e.classList.toggle('bad', !!bad); e.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('show'), 3800); };
@@ -33,17 +35,17 @@ const savePrefs = (patch) => { PREFS = { ...PREFS, ...patch }; api('/api/me/pref
 
 // ---------- helpers ----------
 const isAdmin = () => ME?.role === 'admin';
-const uName = (id) => USERS.find((u) => u.id === +id)?.name || 'غير موزع';
+const uName = (id) => USERS.find((u) => u.id === +id)?.name || 'غير موزّع';
 const uColor = (id) => (id ? PAL[(+id * 3) % PAL.length] : '#9ba1b8');
 const ini = (n) => esc(String(n || '?').replace(/^\+/, '').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase());
 const avatar = (name, id, cls = '') => `<span class="av ${cls}" style="--c:${id === undefined ? colorOf(name) : uColor(id)}" title="${esc(name)}">${ini(name)}</span>`;
 const colorOf = (s) => { let h = 0; for (const c of String(s || '')) h = (h * 31 + c.charCodeAt(0)) | 0; return PAL[Math.abs(h) % PAL.length]; };
 const ago = (t) => { if (!t) return '—'; const m = Math.max(0, Math.round((Date.now() - t) / MIN)); return m < 1 ? 'الآن' : m < 60 ? m + ' د' : m < 1440 ? Math.round(m / 60) + ' س' : m < 43200 ? Math.round(m / 1440) + ' يوم' : Math.round(m / 43200) + ' شهر'; };
-const hm = (t) => new Date(t).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-const dt = (t) => (t ? new Date(T(t)).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
-const dShort = (t) => (t ? new Date(T(t)).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) : '—');
+const hm = (t) => new Date(t).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
+const dt = (t) => (t ? new Date(T(t)).toLocaleString(LOC, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const dShort = (t) => (t ? new Date(T(t)).toLocaleDateString(LOC, { day: 'numeric', month: 'short' }) : '—');
 const dayS = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
-const fmtDue = (t) => { const diff = Math.round((dayS(t) - dayS(Date.now())) / D); const h = hm(t); return diff === 0 ? 'النهارده ' + h : diff === 1 ? 'بكرة ' + h : diff === -1 ? 'امبارح ' + h : dShort(t) + ' ' + h; };
+const fmtDue = (t) => { const diff = Math.round((dayS(t) - dayS(Date.now())) / D); const h = hm(t); return diff === 0 ? 'اليوم ' + h : diff === 1 ? 'غداً ' + h : diff === -1 ? 'أمس ' + h : dShort(t) + ' ' + h; };
 const tState = (done, due) => (done ? 'done' : T(due) < Date.now() ? 'over' : dayS(T(due)) === dayS(Date.now()) ? 'today' : 'later');
 const dtLocal = (t) => { const d = new Date(t); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 const stO = (id) => S.stages.find((s) => s.id === id) || { id, n: id, k: 'open' };
@@ -70,10 +72,10 @@ const lastAct = (l) => Math.max(T(l.last_msg_at), T(l.created_at), T(l.last_call
 const fmtNote = (x) => { let h = esc(x); USERS.forEach((u) => { const n = esc(u.name); h = h.split('@' + n).join(`<span class="mn">@${n}</span>`); }); return h; };
 const waLink = (p) => (p ? `https://wa.me/${String(p).replace(/\D/g, '')}` : null);
 const cfList = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[،,]\s*/).filter(Boolean));
-const copy = (t) => navigator.clipboard?.writeText(t).then(() => toast('اتنسخ'));
+const copy = (t) => navigator.clipboard?.writeText(t).then(() => toast('تم النسخ'));
 const delta = (cur, prev, inverse) => {
   if (prev == null || (!cur && !prev)) return '<span class="delta eq">—</span>';
-  if (!prev) return '<span class="delta up">جديد</span>';
+  if (!prev) return `<span class="delta up">${LANG === 'en' ? 'New' : 'جديد'}</span>`;
   const d = Math.round(((cur - prev) / prev) * 100);
   const good = inverse ? d < 0 : d > 0;
   return `<span class="delta ${d === 0 ? 'eq' : good ? 'up' : 'dn'}">${d > 0 ? '▲' : d < 0 ? '▼' : ''} ${Math.abs(d)}%</span>`;
@@ -88,25 +90,25 @@ function FIELDS() {
   const F = [
     { k: 'name', n: 'الاسم', t: 'text' },
     { k: 'phone', n: 'الرقم', t: 'text' },
-    { k: 'email', n: 'الإيميل', t: 'text' },
+    { k: 'email', n: 'البريد الإلكتروني', t: 'text' },
     { k: 'stage', n: 'المرحلة', t: 'select', o: () => S.stages.map((s) => [s.id, s.n]) },
-    { k: 'status', n: 'حالة الليد', t: 'select', o: () => Object.entries(KN), g: (l) => kind(l.stage) },
-    { k: 'agent', n: 'البياع', t: 'select', o: () => [['none', 'غير موزع'], ...USERS.map((u) => [String(u.id), u.name])], g: (l) => (l.agent_id ? String(l.agent_id) : 'none') },
+    { k: 'status', n: 'حالة العميل', t: 'select', o: () => Object.entries(KN), g: (l) => kind(l.stage) },
+    { k: 'agent', n: 'المندوب', t: 'select', o: () => [['none', 'غير موزّع'], ...USERS.map((u) => [String(u.id), u.name])], g: (l) => (l.agent_id ? String(l.agent_id) : 'none') },
     { k: 'src', n: 'المصدر', t: 'select', o: () => Object.entries(SRC) },
     { k: 'campaign', n: 'الحملة', t: 'select', o: () => uOpts('campaign') },
     { k: 'adset', n: 'المجموعة الإعلانية', t: 'select', o: () => uOpts('adset') },
     { k: 'ad', n: 'الإعلان', t: 'select', o: () => uOpts('ad') },
-    { k: 'form', n: 'الفورم', t: 'select', o: () => uOpts('form') },
+    { k: 'form', n: 'النموذج', t: 'select', o: () => uOpts('form') },
     { k: 'tags', n: 'الوسوم', t: 'multi', o: () => S.tags.map((t) => [t, t]), g: (l) => l.tags || [] },
     { k: 'value', n: 'القيمة', t: 'number' },
-    { k: 'task', n: 'المتابعة الجاية', t: 'select', o: () => [['over', 'متأخرة'], ['today', 'النهارده'], ['later', 'قادمة'], ['none', 'مفيش متابعة']], g: (l) => (l.next_task ? taskSt(l) : 'none') },
-    { k: 'wait', n: 'مستني رد مننا', t: 'bool', g: needsReply },
-    { k: 'late', n: 'فاتت مهلة الرد', t: 'bool', g: isLate },
-    { k: 'unread', n: 'فيه رسايل مش مقروءة', t: 'bool', g: (l) => l.unread > 0 },
+    { k: 'task', n: 'المتابعة القادمة', t: 'select', o: () => [['over', 'متأخرة'], ['today', 'اليوم'], ['later', 'قادمة'], ['none', 'لا توجد متابعة']], g: (l) => (l.next_task ? taskSt(l) : 'none') },
+    { k: 'wait', n: 'بانتظار ردّنا', t: 'bool', g: needsReply },
+    { k: 'late', n: 'تجاوز مهلة الرد', t: 'bool', g: isLate },
+    { k: 'unread', n: 'توجد رسائل غير مقروءة', t: 'bool', g: (l) => l.unread > 0 },
     { k: 'esc', n: '3 محاولات بدون رد', t: 'bool', g: (l) => !!l.escalated && !isClosed(l) },
-    { k: 'has_chat', n: 'فيه محادثة واتساب', t: 'bool', g: (l) => !!l.last_msg_at },
+    { k: 'has_chat', n: 'توجد محادثة واتساب', t: 'bool', g: (l) => !!l.last_msg_at },
     { k: 'attempts', n: 'محاولات الاتصال', t: 'number' },
-    { k: 'first_response_min', n: 'وقت أول رد (دقيقة)', t: 'number' },
+    { k: 'first_response_min', n: 'وقت الرد الأول (دقيقة)', t: 'number' },
     { k: 'created_at', n: 'تاريخ الدخول', t: 'date' },
     { k: 'last_act', n: 'آخر نشاط', t: 'date', g: (l) => lastAct(l) },
     { k: 'last_in_at', n: 'آخر رسالة من العميل', t: 'date' },
@@ -119,7 +121,7 @@ function FIELDS() {
       o: () => (f.o || []).map((x) => [x, x]),
       g: (l) => { const v = (l.cf || {})[f.id]; return f.t === 'multi' ? cfList(v) : f.t === 'bool' ? v === true || v === 'true' || v === 'نعم' : f.t === 'number' || f.t === 'money' ? (v === '' || v == null ? null : +v) : v; },
     })),
-    ...answerKeys().map((k) => ({ k: 'ans:' + k, n: 'إجابة الفورم: ' + k.replace(/_/g, ' '), t: 'text', g: (l) => (l.answers || {})[k], grp: 'ans' })),
+    ...answerKeys().map((k) => ({ k: 'ans:' + k, n: 'إجابة النموذج: ' + k.replace(/_/g, ' '), t: 'text', g: (l) => (l.answers || {})[k], grp: 'ans' })),
   ];
   for (const f of F) if (!f.g) f.g = (l) => l[f.k];
   FCACHE = F; FCACHE_AT = Date.now();
@@ -127,12 +129,12 @@ function FIELDS() {
 }
 const FIELD = (k) => FIELDS().find((f) => f.k === k);
 const OPS = {
-  text: [['has', 'فيه'], ['nhas', 'مافيهوش'], ['eq', 'بالظبط'], ['neq', 'مش بيساوي'], ['set', 'متعبي'], ['unset', 'فاضي']],
-  select: [['in', 'واحد من'], ['nin', 'مش من'], ['set', 'متعبي'], ['unset', 'فاضي']],
-  multi: [['any', 'فيه أي من'], ['all', 'فيه كل'], ['none', 'مافيهوش'], ['unset', 'فاضي']],
-  number: [['eq', '='], ['gt', 'أكبر من'], ['lt', 'أقل من'], ['btw', 'بين'], ['set', 'متعبي'], ['unset', 'فاضي']],
-  date: [['today', 'النهارده'], ['yest', 'امبارح'], ['last', 'آخر X يوم'], ['older', 'أقدم من X يوم'], ['week', 'الأسبوع ده'], ['month', 'الشهر ده'], ['btw', 'بين تاريخين'], ['set', 'متعبي'], ['unset', 'فاضي']],
-  bool: [['yes', 'أيوه'], ['no', 'لأ']],
+  text: [['has', 'يوجد'], ['nhas', 'لا يحتوي على'], ['eq', 'بالضبط'], ['neq', 'لا يساوي'], ['set', 'غير فارغ'], ['unset', 'فارغ']],
+  select: [['in', 'أحد'], ['nin', 'ليس من'], ['set', 'غير فارغ'], ['unset', 'فارغ']],
+  multi: [['any', 'يحتوي على أي من'], ['all', 'يحتوي على كل'], ['none', 'لا يحتوي على'], ['unset', 'فارغ']],
+  number: [['eq', '='], ['gt', 'أكبر من'], ['lt', 'أقل من'], ['btw', 'بين'], ['set', 'غير فارغ'], ['unset', 'فارغ']],
+  date: [['today', 'اليوم'], ['yest', 'أمس'], ['last', 'آخر X يوم'], ['older', 'أقدم من X يوم'], ['week', 'هذا الأسبوع'], ['month', 'هذا الشهر'], ['btw', 'بين تاريخين'], ['set', 'غير فارغ'], ['unset', 'فارغ']],
+  bool: [['yes', 'نعم'], ['no', 'لا']],
 };
 const NOVAL = ['set', 'unset', 'today', 'yest', 'week', 'month', 'yes', 'no'];
 function matchCond(l, c) {

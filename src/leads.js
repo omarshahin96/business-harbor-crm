@@ -11,7 +11,7 @@ function fieldValue(lead, f) {
 export async function pickAgent(lead, s) {
   s = s || (await getSettings());
   let pool = await all('SELECT * FROM users WHERE active AND in_pool ORDER BY id');
-  if (!pool.length) return { agent: null, why: 'مافيش بياع متاح في التوزيع' };
+  if (!pool.length) return { agent: null, why: 'لا يوجد مندوب متاح للتوزيع' };
   let why = '';
   for (const r of s.routes || []) {
     const val = fieldValue(lead, r.f).toLowerCase();
@@ -39,7 +39,7 @@ export async function pickAgent(lead, s) {
   } else {
     agent = pool[(s.rr || 0) % pool.length];
     await setSetting('rr', (s.rr || 0) + 1);
-    why = why || 'بالدور';
+    why = why || 'بالتناوب';
   }
   return { agent, why };
 }
@@ -73,7 +73,7 @@ export async function findExisting(phone, email) {
   }
   if (email && String(email).includes('@')) {
     const l = await one('SELECT * FROM leads WHERE lower(email)=lower($1) ORDER BY created_at DESC LIMIT 1', [String(email).trim()]);
-    if (l) return { lead: l, on: 'الإيميل' };
+    if (l) return { lead: l, on: 'البريد الإلكتروني' };
   }
   return null;
 }
@@ -81,7 +81,7 @@ export async function findExisting(phone, email) {
 // Same person again (new form, API call): don't make a second card. Add the new request to the existing lead's history,
 // fill what was empty, and tell whoever owns it.
 async function mergeInto(l, data, on, by) {
-  const srcName = { fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[data.src] || data.src;
+  const srcName = { fb: 'نموذج فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[data.src] || data.src;
   const fill = {};
   for (const k of ['email', 'campaign', 'adset', 'ad', 'form']) if (!l[k] && data[k]) fill[k] = data[k];
   const cf = { ...(data.cf || {}), ...(l.cf || {}) };
@@ -89,11 +89,11 @@ async function mergeInto(l, data, on, by) {
   const sets = Object.keys(fill).map((k, i) => `${k}=$${i + 4}`);
   await q(`UPDATE leads SET cf=$2, answers=$3, updated_at=now() ${sets.length ? ',' + sets.join(',') : ''} WHERE id=$1`,
     [l.id, JSON.stringify(cf), JSON.stringify(answers), ...Object.values(fill)]);
-  const what = [data.form && `فورم: ${data.form}`, data.campaign && `حملة: ${data.campaign}`].filter(Boolean).join(' · ');
-  await log(l.id, `نفس العميل دخل تاني من ${srcName}${what ? ' (' + what + ')' : ''}. اتضاف هنا بدل كارت مكرر (تطابق ${on}).`, by);
+  const what = [data.form && `النموذج: ${data.form}`, data.campaign && `الحملة: ${data.campaign}`].filter(Boolean).join(' · ');
+  await log(l.id, `العميل نفسه دخل مرة أخرى من ${srcName}${what ? ' (' + what + ')' : ''}. أُضيف هنا بدلاً من بطاقة مكررة (تطابق ${on}).`, by);
   if (data.firstMessage) await q('INSERT INTO messages(lead_id,dir,body) VALUES($1,$2,$3)', [l.id, 'sys', data.firstMessage]);
   if (data.note) await q('INSERT INTO messages(lead_id,dir,body,by_user) VALUES($1,$2,$3,$4)', [l.id, 'nt', String(data.note), by]);
-  if (l.agent_id) await notify(l.agent_id, 'lead', `${l.name} رجع تاني من ${srcName}${what ? ' · ' + what : ''}`, l.id);
+  if (l.agent_id) await notify(l.agent_id, 'lead', `${l.name} عاد مرة أخرى من ${srcName}${what ? ' · ' + what : ''}`, l.id);
   const row = await one('SELECT * FROM leads WHERE id=$1', [l.id]);
   emitLead(row);
   fire('lead.updated', { lead_id: l.id, reason: 'duplicate_merged' });
@@ -120,14 +120,14 @@ export async function createLead(data, { by = null, distribute = true, dedupe = 
     answers: data.answers || {},
   };
   let agentId = data.agentId || null;
-  let why = data.agentId ? 'رقم الواتساب بتاعه' : '';
+  let why = data.agentId ? 'رقم الواتساب الخاص به' : '';
   if (!agentId && distribute) {
     const r = await pickAgent(lead, s);
     agentId = r.agent?.id || null;
     why = r.why;
     if (!agentId) {
       const admins = await all(`SELECT id FROM users WHERE role='admin' AND active`);
-      for (const a of admins) await notify(a.id, 'lead', `ليد جديد ماتوزعش على حد: ${lead.name} (${why}). وزّعه يدوي.`);
+      for (const a of admins) await notify(a.id, 'lead', `عميل جديد لم يُوزَّع على أحد: ${lead.name} (${why}). وزّعه يدوياً.`);
     }
   }
   const row = await one(
@@ -139,19 +139,19 @@ export async function createLead(data, { by = null, distribute = true, dedupe = 
       (data.tags || []).map(String), Number(data.value) || 0, s.stages.some((x) => x.id === data.stage && (x.k || 'open') === 'open') ? data.stage : 'new']
   );
   if (!row) return null; // duplicate fb lead
-  const srcName = { fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[row.src] || row.src;
-  await log(row.id, `تم إنشاء الليد من ${srcName}`, by);
+  const srcName = { fb: 'نموذج فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[row.src] || row.src;
+  await log(row.id, `تم إنشاء العميل من ${srcName}`, by);
   if (agentId) {
     const a = await one('SELECT name FROM users WHERE id=$1', [agentId]);
     await log(row.id, `تم التوزيع تلقائياً على ${a?.name} (${why})`);
-    await notify(agentId, 'lead', `ليد جديد اتوزع عليك: ${row.name}`, row.id);
+    await notify(agentId, 'lead', `عميل جديد أُسند إليك: ${row.name}`, row.id);
   }
   if (data.firstMessage) {
     await q('INSERT INTO messages(lead_id,dir,body) VALUES($1,$2,$3)', [row.id, 'sys', data.firstMessage]);
   }
   if (row.src !== 'wa' && agentId) {
     await q(
-      `INSERT INTO tasks(lead_id,text,due_at,assignee,auto) VALUES($1,'أول تواصل مع الليد', now() + ($2 || ' minutes')::interval, $3, true)`,
+      `INSERT INTO tasks(lead_id,text,due_at,assignee,auto) VALUES($1,'أول تواصل مع العميل', now() + ($2 || ' minutes')::interval, $3, true)`,
       [row.id, String(s.sla || 15), agentId]
     );
   }
@@ -175,10 +175,10 @@ export async function changeStage(l, stageId, reason = null, by = null) {
   if (!stageId || stageId === l.stage) return false;
   const s = await getSettings();
   const st = s.stages.find((x) => x.id === stageId);
-  if (!st) throw bad('مرحلة مش موجودة');
+  if (!st) throw bad('مرحلة غير موجودة');
   const k = st.k || 'open';
   const reasons = k === 'lost' ? s.lostReasons : k === 'junk' ? s.junkReasons : null;
-  if (reasons && !reason) throw bad('اختار سبب الإغلاق');
+  if (reasons && !reason) throw bad('اختر سبب الإغلاق');
   const now = new Date();
   await q(`UPDATE leads SET stage=$2, reached=$3, close_reason=$4, closed_at=$5,
       won_at = CASE WHEN $6 THEN COALESCE(won_at, now()) ELSE won_at END,
@@ -195,11 +195,11 @@ export async function changeStage(l, stageId, reason = null, by = null) {
 export async function assignLead(l, agentId, byUser = null) {
   if (+agentId === l.agent_id) return false;
   const a = await one('SELECT * FROM users WHERE id=$1 AND active', [agentId]);
-  if (!a) throw bad('بياع مش موجود');
+  if (!a) throw bad('مندوب غير موجود');
   await q(`UPDATE leads SET agent_id=$2, escalated=false, first_agent=COALESCE(first_agent, $3), updated_at=now() WHERE id=$1`, [l.id, a.id, l.agent_id]);
   await resolveNotifs(l.id, ['escalate']);
-  await log(l.id, `اتحول لـ ${a.name}${byUser ? ` (بواسطة ${byUser.name})` : ''}`, byUser?.id || null);
-  await notify(a.id, 'lead', `${byUser ? byUser.name + ' حوّل لك' : 'اتحول لك'} الليد ${l.name}`, l.id, byUser?.id || null);
+  await log(l.id, `تم النقل إلى ${a.name}${byUser ? ` (بواسطة ${byUser.name})` : ''}`, byUser?.id || null);
+  await notify(a.id, 'lead', `${byUser ? byUser.name + ' حوّل إليك' : 'حُوِّل إليك'} العميل ${l.name}`, l.id, byUser?.id || null);
   fire('lead.assigned', { lead_id: l.id, agent_id: a.id });
   return true;
 }

@@ -34,11 +34,11 @@ function textOf(m) {
   if (inner.videoMessage) return '[فيديو] ' + (inner.videoMessage.caption || '');
   if (inner.audioMessage) return '[رسالة صوتية]';
   if (inner.documentMessage) return '[ملف] ' + (inner.documentMessage.fileName || inner.documentMessage.caption || '');
-  if (inner.stickerMessage) return '[ستيكر]';
+  if (inner.stickerMessage) return '[ملصق]';
   if (inner.locationMessage) return '[موقع]';
   if (inner.contactMessage || inner.contactsArrayMessage) return '[جهة اتصال]';
-  if (inner.buttonsResponseMessage) return inner.buttonsResponseMessage.selectedDisplayText || '[رد]';
-  if (inner.listResponseMessage) return inner.listResponseMessage.title || '[رد]';
+  if (inner.buttonsResponseMessage) return inner.buttonsResponseMessage.selectedDisplayText || '[ردّ]';
+  if (inner.listResponseMessage) return inner.listResponseMessage.title || '[ردّ]';
   return null; // reactions, protocol messages, etc.
 }
 
@@ -63,23 +63,27 @@ async function handleMessage(uid, sock, m) {
   if (body == null) return;
   const fromMe = !!m.key.fromMe;
   const phone = await phoneOf(sock, m.key);
-  if (!phone) return;
+  const skip = (why) => console.log('wa skip', uid, why, jid.split('@')[1] || '');
   const ts = new Date((Number(m.messageTimestamp) || Date.now() / 1000) * 1000);
 
   // already stored (e.g. we sent it from the CRM)?
   if (m.key.id && (await one('SELECT 1 FROM messages WHERE wa_user=$1 AND wa_id=$2', [uid, m.key.id]))) return;
 
-  let lead = await findLeadByPhone(phone);
+  // WhatsApp now often hides the number behind a private id (@lid): fall back to the chat id
+  let lead = (phone && (await findLeadByPhone(phone))) || (await one('SELECT * FROM leads WHERE wa_jid=$1 ORDER BY created_at DESC LIMIT 1', [jid]));
+  let isNew = false;
   if (!lead) {
-    if (fromMe) return; // salesperson writing to a personal contact: not a lead
+    if (fromMe) return skip('own message to a non-lead');
     const s = await getSettings();
-    if (!s.waAutoCreate) return;
+    if (!s.waAutoCreate) return skip('auto-create off');
     const owner = await one('SELECT id, in_pool, active FROM users WHERE id=$1', [uid]);
     lead = await createLead(
-      { name: m.pushName || '+' + phone, phone, src: 'wa', agentId: owner?.active && owner?.in_pool ? uid : null },
+      { name: m.pushName || (phone ? '+' + phone : 'عميل واتساب'), phone: phone || '', src: 'wa', agentId: owner?.active && owner?.in_pool ? uid : null },
       { distribute: true }
     );
-    if (!lead) return;
+    if (!lead) return skip('create failed');
+    isNew = true;
+    console.log('wa new lead', lead.id, phone ? 'pn' : 'lid');
   }
   await q('INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',
     [lead.id, fromMe ? 'out' : 'in', body, m.key.id, uid, ts]);
@@ -94,7 +98,10 @@ async function handleMessage(uid, sock, m) {
   } else {
     await q(`UPDATE leads SET last_msg_at=$2,last_msg_text=$3,last_msg_dir='in',last_in_at=$2,unread=unread+1,sla_notified=false,
       wa_jid=$4,wa_user=$5 WHERE id=$1`, [lead.id, ts, body.slice(0, 300), jid, uid]);
-    if (lead.agent_id) emit('msg', { lead: lead.id, name: lead.name, text: body.slice(0, 120) }, (u) => u.id === lead.agent_id);
+    const cur = await one('SELECT id, name, agent_id FROM leads WHERE id=$1', [lead.id]);
+    // live alert (sound + toast): to the owner, or to admins when nobody owns it yet
+    emit('msg', { lead: cur.id, name: cur.name, text: body.slice(0, 120), isNew },
+      (u) => (cur.agent_id ? u.id === cur.agent_id : u.role === 'admin') || (isNew && u.role === 'admin'));
   }
   emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [lead.id]));
 }
@@ -120,11 +127,12 @@ export async function start(uid) {
     if (sessions.get(uid) !== sess) return;
     if (u.qr) {
       sess.qrCount++;
-      if (sess.qrCount > 6) { sess.status = 'disconnected'; sess.error = 'انتهى وقت مسح الكود، اضغط ربط تاني'; try { sock.end(); } catch {} pushState(uid); return; }
+      if (sess.qrCount > 6) { sess.status = 'disconnected'; sess.error = 'انتهى وقت مسح الرمز، اضغط ربط مرة أخرى'; try { sock.end(); } catch {} pushState(uid); return; }
       sess.qr = await QRCode.toDataURL(u.qr, { margin: 1, width: 300 });
       sess.status = 'qr'; sess.error = null;
       pushState(uid);
     }
+    if (u.connection) console.log('wa', uid, u.connection, u.lastDisconnect?.error?.output?.statusCode || '');
     if (u.connection === 'open') {
       sess.status = 'open'; sess.qr = null; sess.error = null;
       sess.me = jidNormalizedUser(sock.user?.id || '').split('@')[0];
@@ -135,9 +143,9 @@ export async function start(uid) {
       if (sess.status === 'disconnected') return; // stopped on purpose
       if (code === DisconnectReason.loggedOut) {
         fs.rmSync(dir, { recursive: true, force: true });
-        sess.status = 'disconnected'; sess.me = null; sess.error = 'الرقم اتفصل من الموبايل';
+        sess.status = 'disconnected'; sess.me = null; sess.error = 'فُصل الرقم من الهاتف';
         pushState(uid);
-        notify(uid, 'wa', 'واتساب اتفصل عن السيستم، اربطه تاني من صفحة الربط');
+        notify(uid, 'wa', 'انفصل واتساب عن النظام، اربطه مرة أخرى من صفحة التكاملات');
         return;
       }
       sess.status = 'connecting';
@@ -147,6 +155,7 @@ export async function start(uid) {
   });
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
+    console.log('wa upsert', uid, type, messages.length);
     for (const m of messages) {
       try { await handleMessage(uid, sock, m); } catch (e) { console.error('wa message error', e); }
     }
@@ -165,15 +174,15 @@ export async function logout(uid) {
 // Send one message to one lead from a salesperson's number. Max 20 per minute per number.
 export async function send(uid, lead, text) {
   const s = sessions.get(uid);
-  if (!s || s.status !== 'open') throw Object.assign(new Error('رقم الواتساب بتاع البياع مش متصل. اربطه من صفحة الربط.'), { status: 409 });
+  if (!s || s.status !== 'open') throw Object.assign(new Error('رقم واتساب المندوب غير متصل. اربطه من صفحة التكاملات.'), { status: 409 });
   const now = Date.now();
   s.sent = s.sent.filter((t) => now - t < 60000);
-  if (s.sent.length >= 20) throw Object.assign(new Error('وصلت للحد الأقصى (20 رسالة في الدقيقة). استنى دقيقة.'), { status: 429 });
+  if (s.sent.length >= 20) throw Object.assign(new Error('وصلت إلى الحد الأقصى (20 رسالة في الدقيقة). انتظر دقيقة.'), { status: 429 });
   let jid = lead.wa_jid;
   if (!jid) {
-    if (!lead.phone) throw Object.assign(new Error('الليد ده مالوش رقم'), { status: 400 });
+    if (!lead.phone) throw Object.assign(new Error('هذا العميل ليس له رقم'), { status: 400 });
     const [r] = await s.sock.onWhatsApp(lead.phone);
-    if (!r?.exists) throw Object.assign(new Error('الرقم ده مش عليه واتساب'), { status: 400 });
+    if (!r?.exists) throw Object.assign(new Error('هذا الرقم ليس عليه واتساب'), { status: 400 });
     jid = r.jid;
   }
   const res = await s.sock.sendMessage(jid, { text });

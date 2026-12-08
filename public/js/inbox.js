@@ -3,8 +3,8 @@ const IB = { tab: 'all', q: '', f: { agent: '', stage: '', src: '', tag: '', whe
 const ITABS = {
   all: ['الكل', () => true],
   unread: ['غير مقروء', (l) => l.unread > 0],
-  wait: ['مستني رد', needsReply],
-  late: ['فاتت المهلة', isLate],
+  wait: ['بانتظار الرد', needsReply],
+  late: ['تجاوز المهلة', isLate],
   done: ['تم الرد', (l) => l.last_msg_dir === 'out' || (!needsReply(l) && l.last_msg_dir === 'in')],
 };
 function inboxBase() {
@@ -22,22 +22,22 @@ V.inbox = () => {
   const l = IB.CD && IB.CD.id === IB.cur ? IB.CD : null;
   const f = IB.f;
   return `<div class="page full"><div class="inbox${l && matchMedia('(max-width:820px)').matches ? ' chat' : ''}">
-<div class="ilist"><div class="hd"><div class="row"><input id="ibQ" type="search" placeholder="بحث بالاسم أو الرقم" value="${esc(IB.q)}"><div class="popw"><button class="btn${nf ? ' on' : ''}" id="ibF" title="فلترة">${ico('filter', 's')}${nf ? `<span class="k">${nf}</span>` : ''}</button>${IB.fopen ? `<div class="pop end" style="width:280px;padding:12px"><div class="form">
-<label class="f"><span>البياع</span><select data-if="agent">${opt([['none', 'غير موزع'], ...agents().map((a) => [String(a.id), a.name])], f.agent, 'الكل')}</select></label>
+<div class="ilist"><div class="hd"><div class="row"><input id="ibQ" type="search" placeholder="بحث بالاسم أو الرقم" value="${esc(IB.q)}"><div class="popw"><button class="btn${nf ? ' on' : ''}" id="ibF" title="تصفية">${ico('filter', 's')}${nf ? `<span class="k">${nf}</span>` : ''}</button>${IB.fopen ? `<div class="pop end" style="width:280px;padding:12px"><div class="form">
+<label class="f"><span>المندوب</span><select data-if="agent">${opt([['none', 'غير موزّع'], ...agents().map((a) => [String(a.id), a.name])], f.agent, 'الكل')}</select></label>
 <label class="f"><span>المرحلة</span><select data-if="stage">${opt(S.stages.map((s) => [s.id, s.n]), f.stage, 'الكل')}</select></label>
 <label class="f"><span>المصدر</span><select data-if="src">${opt(Object.entries(SRC), f.src, 'الكل')}</select></label>
 <label class="f"><span>الحملة</span><select data-if="cmp">${opt(uOpts('campaign'), f.cmp, 'الكل')}</select></label>
 <label class="f"><span>الوسم</span><select data-if="tag">${opt(S.tags.map((t) => [t, t]), f.tag, 'الكل')}</select></label>
-<label class="f"><span>آخر تفاعل</span><select data-if="when">${opt([['today', 'النهارده'], ['7', 'آخر 7 أيام'], ['30', 'آخر 30 يوم']], f.when, 'أي وقت')}</select></label>
-<button class="btn sm" id="ibClr">مسح الفلاتر</button></div></div>` : ''}</div></div>
+<label class="f"><span>آخر تفاعل</span><select data-if="when">${opt([['today', 'اليوم'], ['7', 'آخر 7 أيام'], ['30', 'آخر 30 يوماً']], f.when, 'أي وقت')}</select></label>
+<button class="btn sm" id="ibClr">مسح عوامل التصفية</button></div></div>` : ''}</div></div>
 <div class="tabsm">${Object.entries(ITABS).map(([k, [n, fn]]) => { const c = Bs.filter(fn).length; return `<button data-it="${k}" aria-pressed="${IB.tab === k}">${n}${c && ['unread', 'wait', 'late'].includes(k) ? `<span class="c">${c}</span>` : ''}</button>`; }).join('')}</div></div>
 <div class="convs">${L.slice(0, 500).map((x) => { const late = isLate(x), w = needsReply(x); return `<div class="cv${x.id === IB.cur ? ' on' : ''}${x.unread ? ' unr' : ''}" data-c="${x.id}">${avatar(x.name)}<div class="tx"><div class="l1"><b dir="auto">${esc(x.name)}</b><small class="${late ? 'hot' : x.unread ? 'u' : ''}">${ago(T(x.last_msg_at))}</small></div>
 <div class="l2"><span dir="auto">${x.last_msg_dir === 'out' ? 'أنت: ' : ''}${esc(x.last_msg_text)}</span>${x.unread ? `<span class="ubadge">${x.unread}</span>` : ''}</div>
-<div class="l3">${stTag(x.stage)}${late ? '<span class="tag bad">فاتت المهلة</span>' : w ? '<span class="tag warn">مستني رد</span>' : ''}${isAdmin() ? `<span class="tag o">${esc(uName(x.agent_id))}</span>` : ''}</div></div></div>`; }).join('') || `<div class="empty"><b>${Bs.length ? 'مافيش محادثات هنا' : 'مافيش محادثات لسه'}</b>${Bs.length ? 'جرّب تبويب تاني أو امسح الفلاتر' : 'أول ما رقم واتساب يتربط والرسايل توصل، هتظهر هنا'}</div>`}</div></div>
+<div class="l3">${stTag(x.stage)}${late ? '<span class="tag bad">تجاوز المهلة</span>' : w ? '<span class="tag warn">بانتظار الرد</span>' : ''}${isAdmin() ? `<span class="tag o">${esc(uName(x.agent_id))}</span>` : ''}</div></div></div>`; }).join('') || `<div class="empty"><b>${Bs.length ? 'لا توجد محادثات هنا' : 'لا توجد محادثات بعد'}</b>${Bs.length ? 'جرّب تبويباً آخر أو امسح عوامل التصفية' : 'بمجرد ربط رقم واتساب ووصول الرسائل، ستظهر هنا'}</div>`}</div></div>
 ${l ? `<div class="ichat"><div class="ch"><button class="ib" id="ibBack" aria-label="رجوع" style="display:${matchMedia('(max-width:820px)').matches ? 'grid' : 'none'}">${ico('right')}</button>${avatar(l.name)}<div class="tx"><b dir="auto">${esc(l.name)}</b><small>${phoneH(l.phone)} ${stTag(l.stage)} ${isAdmin() ? esc(uName(l.agent_id)) : ''}</small></div>
-${!isClosed(l) ? `<button class="btn sm" id="ibCall">${ico('phone', 's')}اتصلت</button>` : ''}<button class="btn sm" id="ibTask">${ico('clock', 's')}متابعة</button><button class="btn sm pri" id="ibOpen">فتح الكارت</button></div>
+${!isClosed(l) ? `<button class="btn sm" id="ibCall">${ico('phone', 's')}اتصلت</button>` : ''}<button class="btn sm" id="ibTask">${ico('clock', 's')}متابعة</button><button class="btn sm pri" id="ibOpen">فتح البطاقة</button></div>
 <div class="feed" id="iFeed">${feedItems(l, 'all')}</div>${composer(l, 'i', ['wa', 'nt'])}</div>
-<div class="iside lpd">${detailsHTML(l)}</div>` : '<div class="blank"><b>اختار محادثة</b><span>الرسايل بتظهر هنا لحظياً</span></div><div class="iside"></div>'}
+<div class="iside lpd">${detailsHTML(l)}</div>` : '<div class="blank"><b>اختر محادثة</b><span>تظهر الرسائل هنا فورياً</span></div><div class="iside"></div>'}
 </div></div>`;
 };
 async function loadChat() { if (!IB.cur) return; const id = IB.cur; const d = await tryApi(() => api('/api/leads/' + id)); if (d && IB.cur === id) { IB.CD = normL(d); if (view === 'inbox') render(); } }

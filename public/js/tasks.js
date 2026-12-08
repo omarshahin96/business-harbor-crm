@@ -1,6 +1,6 @@
 // Tasks: grouped by due date (overdue / today / tomorrow / this week / later), filters by owner, type, priority and status
 const TK = Object.assign({ who: 'me', st: 'open', ty: '', pr: '', q: '' }, LS.get('tk', {}));
-const TGRP = [['over', 'متأخرة', true], ['today', 'النهارده'], ['tom', 'بكرة'], ['week', 'الأسبوع ده'], ['later', 'بعد كده'], ['done', 'اتعملت']];
+const TGRP = [['over', 'متأخرة', true], ['today', 'اليوم'], ['tom', 'غداً'], ['week', 'هذا الأسبوع'], ['later', 'لاحقاً'], ['done', 'أُنجزت']];
 function tGroup(t) {
   if (t.done) return 'done';
   const due = T(t.due_at), t0 = dayS(Date.now());
@@ -23,15 +23,15 @@ V.tasks = () => {
   if (g.done) g.done.sort((a, b) => T(b.done_at || b.due_at) - T(a.done_at || a.due_at));
   const mine = TASKS.filter((t) => !t.done && t.assignee === ME.id);
   const c = (k) => mine.filter((t) => tGroup(t) === k).length;
-  return `<div class="page"><div class="ph"><div><h2>التاسكات</h2><p>${c('over') ? `<b style="color:var(--bad)">${c('over')} متأخرة</b> · ` : ''}${c('today')} النهارده · ${mine.length} مفتوحة عليك</p></div>
-<div class="act"><div class="seg">${[['open', 'المفتوحة'], ['done', 'اتعملت'], ['all', 'الكل']].map(([k, n]) => `<button data-tks="${k}" aria-pressed="${TK.st === k}">${n}</button>`).join('')}</div></div></div>
-<div class="tb"><div class="srch">${ico('search', 's')}<input id="tkQ" type="search" placeholder="ابحث في التاسكات أو اسم العميل" value="${esc(TK.q)}"></div>
-<select id="tkWho" aria-label="مسؤول">${opt([['me', 'تاسكاتي'], ...(isAdmin() ? [['all', 'كل الفريق'], ...agents().filter((a) => a.id !== ME.id).map((a) => [String(a.id), a.name])] : [['all', 'كل تاسكات عملائي']])], TK.who)}</select>
+  return `<div class="page"><div class="ph"><div><h2>المهام</h2><p>${c('over') ? `<b style="color:var(--bad)">${c('over')} متأخرة</b> · ` : ''}${c('today')} اليوم · ${mine.length} مفتوحة عليك</p></div>
+<div class="act"><div class="seg">${[['open', 'المفتوحة'], ['done', 'أُنجزت'], ['all', 'الكل']].map(([k, n]) => `<button data-tks="${k}" aria-pressed="${TK.st === k}">${n}</button>`).join('')}</div></div></div>
+<div class="tb"><div class="srch">${ico('search', 's')}<input id="tkQ" type="search" placeholder="ابحث في المهام أو اسم العميل" value="${esc(TK.q)}"></div>
+<select id="tkWho" aria-label="المسؤول">${opt([['me', 'مهامي'], ...(isAdmin() ? [['all', 'الفريق بالكامل'], ...agents().filter((a) => a.id !== ME.id).map((a) => [String(a.id), a.name])] : [['all', 'كل مهام عملائي']])], TK.who)}</select>
 <select id="tkTyF" aria-label="النوع">${opt(Object.entries(TTYPE).map(([k, [n]]) => [k, n]), TK.ty, 'كل الأنواع')}</select>
 <select id="tkPrF" aria-label="الأولوية">${opt(Object.entries(TPRI), TK.pr, 'كل الأولويات')}</select>
-${TK.ty || TK.pr || TK.q ? '<button class="btn ghost sm" id="tkClr">مسح</button>' : ''}<span class="end faint sm">${L.length} تاسك</span></div>
+${TK.ty || TK.pr || TK.q ? '<button class="btn ghost sm" id="tkClr">مسح</button>' : ''}<span class="end faint sm">${L.length} مهمة</span></div>
 <div class="tlist" id="tkL" style="padding:0;overflow:visible">${TGRP.filter(([k]) => g[k]?.length).map(([k, n, hot]) => `<div class="tgrp${hot ? ' hot' : ''}">${n}<span class="c">${g[k].length}</span></div>${g[k].slice(0, 300).map((t) => taskRow(t, true)).join('')}`).join('')
-  || `<div class="empty card" style="padding:40px"><b>${open.length ? 'مافيش تاسكات بالفلاتر دي' : 'مافيش تاسكات لسه'}</b>التاسك بيتعمل من كارت العميل: "متابعة" أو بعد تسجيل مكالمة.</div>`}</div></div>`;
+  || `<div class="empty card" style="padding:40px"><b>${open.length ? 'لا توجد مهام بهذه الفلاتر' : 'لا توجد مهام بعد'}</b>تُنشأ المهمة من بطاقة العميل: "متابعة" أو بعد تسجيل مكالمة.</div>`}</div></div>`;
 };
 B.tasks = (v) => {
   const sv = () => LS.set('tk', { who: TK.who, st: TK.st, ty: TK.ty, pr: TK.pr });

@@ -1,20 +1,20 @@
 // App shell: data loading, live updates, routing, top bar (search, bell), render loop
-const TT = { dash: 'لوحة التحكم', leads: 'الليدات', inbox: 'المحادثات', tasks: 'التاسكات', reports: 'التقارير', settings: 'الإعدادات', integrations: 'الربط' };
+const TT = { dash: 'لوحة التحكم', leads: 'العملاء', inbox: 'المحادثات', tasks: 'المهام', reports: 'التقارير', settings: 'الإعدادات', integrations: 'التكاملات' };
 const ADMIN_ONLY = ['reports', 'settings'];
 const normL = (l) => ({ ...l, value: Number(l.value) || 0, attempts: l.attempts || 0, reached: l.reached || {}, tags: l.tags || [], cf: l.cf || {} });
 let es = null, rT = null;
 
 function renderTop() {
-  $('meName').textContent = ME.name; $('meAv').innerHTML = ini(ME.name); $('meAv').style.setProperty('--c', uColor(ME.id)); $('meRole').textContent = isAdmin() ? 'مدير' : 'بياع';
+  $('meName').textContent = ME.name; $('meAv').innerHTML = ini(ME.name); $('meAv').style.setProperty('--c', uColor(ME.id)); $('meRole').textContent = isAdmin() ? 'مدير' : 'مندوب مبيعات';
   document.querySelectorAll('[data-admin]').forEach((a) => (a.style.display = isAdmin() ? '' : 'none'));
   const u = NOTIFS.filter((n) => !n.read).length;
   $('bellN').textContent = u > 99 ? '99+' : u || ''; $('bellN').style.display = u ? '' : 'none';
-  $('bellP').innerHTML = `<div class="hd"><b>التنبيهات</b><span class="grow"></span>${u ? '<button class="btn xs ghost" id="readAll">تعليم الكل كمقروء</button>' : ''}</div>` + (NOTIFS.length ? NOTIFS.map((n) => `<div class="ntf${n.read ? '' : ' unr'}" data-nl="${n.lead_id || ''}" data-ni="${n.id}"><div>${fmtNote(n.text)}<small>${ago(T(n.created_at))}</small></div></div>`).join('') : '<p class="empty">مافيش تنبيهات</p>');
+  $('bellP').innerHTML = `<div class="hd"><b>التنبيهات</b><span class="grow"></span>${u ? '<button class="btn xs ghost" id="readAll">تعليم الكل كمقروء</button>' : ''}</div>` + (NOTIFS.length ? NOTIFS.map((n) => `<div class="ntf${n.read ? '' : ' unr'}" data-nl="${n.lead_id || ''}" data-ni="${n.id}"><div>${fmtNote(n.text)}<small>${ago(T(n.created_at))}</small></div></div>`).join('') : '<p class="empty">لا توجد تنبيهات</p>');
   $('bellP').querySelectorAll('.ntf').forEach((e) => (e.onclick = () => { const n = NOTIFS.find((x) => x.id == e.dataset.ni); if (n && !n.read) { n.read = true; api('/api/notifs/read', { method: 'POST', body: { id: n.id } }).catch(() => {}); } $('bellP').classList.remove('open'); renderTop(); if (e.dataset.nl) openLead(+e.dataset.nl, []); }));
   const ra = $('readAll'); if (ra) ra.onclick = (e) => { e.stopPropagation(); NOTIFS.forEach((n) => (n.read = true)); api('/api/notifs/read', { method: 'POST', body: {} }).catch(() => {}); renderTop(); };
   const unr = LEADS.filter((l) => l.unread).length; $('unreadPill').textContent = unr || ''; $('unreadPill').style.display = unr ? '' : 'none';
   const tp = TASKS.filter((t) => !t.done && t.assignee === ME.id && ['over', 'today'].includes(tState(false, t.due_at))).length; $('taskPill').textContent = tp || ''; $('taskPill').style.display = tp ? '' : 'none';
-  document.title = (unr ? `(${unr}) ` : '') + 'مرسى الأعمال CRM';
+  document.title = (unr ? `(${unr}) ` : '') + (LANG === 'en' ? 'Business Harbor CRM' : 'مرسى الأعمال CRM');
 }
 function render() {
   if (!ME) return;
@@ -42,7 +42,7 @@ function drawSearch() {
   if (!q) { box.hidden = true; return; }
   const L = searchLeads(LEADS, q).slice(0, 8);
   box.innerHTML = L.map((l) => `<a class="it" data-gl="${l.id}">${avatar(l.name)}<span class="grow"><b dir="auto">${esc(l.name)}</b><small>${phoneH(l.phone)} · ${esc(uName(l.agent_id))}</small></span>${stTag(l.stage)}</a>`).join('')
-    + (L.length ? `<a class="it" data-gall style="justify-content:center;color:var(--pri);font-weight:600">كل النتايج في صفحة الليدات ←</a>` : `<p class="empty">مالقيناش "${esc(q)}"<br><button class="btn sm" id="gNew" style="margin-top:8px">${ico('plus', 's')}أضفه كليد جديد</button></p>`);
+    + (L.length ? `<a class="it" data-gall style="justify-content:center;color:var(--pri);font-weight:600">كل النتائج في صفحة العملاء ←</a>` : `<p class="empty">لم نعثر على "${esc(q)}"<br><button class="btn sm" id="gNew" style="margin-top:8px">${ico('plus', 's')}أضفه كعميل جديد</button></p>`);
   box.hidden = false;
   box.querySelectorAll('[data-gl]').forEach((a) => (a.onclick = () => { box.hidden = true; $('gq').value = ''; openLead(+a.dataset.gl, L.map((x) => x.id)); }));
   const all = box.querySelector('[data-gall]'); if (all) all.onclick = () => { LV.q = q; box.hidden = true; $('gq').value = ''; if (view === 'leads') render(); else location.hash = '#leads'; };
@@ -59,6 +59,8 @@ async function refresh() {
   ME = b.me; PREFS = b.me.prefs || {}; BASE = b.base || location.origin; USERS = b.users; S = b.settings; LEADS = b.leads.map(normL); NOTIFS = b.notifs;
   S.lostReasons = S.lostReasons || []; S.junkReasons = S.junkReasons || []; S.fields = S.fields || []; S.tags = S.tags || []; S.routes = S.routes || [];
   FCACHE = null;
+  if (LANG === 'en') S.stages.forEach((x) => { if (x.en) DICT[normKey(x.n)] = x.en; });
+  if (PREFS.lang && PREFS.lang !== LANG) { LS.set('lang', PREFS.lang); location.reload(); }
   [TASKS, WA] = await Promise.all([api('/api/tasks'), api('/api/wa').catch(() => [])]);
   render();
 }
@@ -128,7 +130,7 @@ function route() {
   if (fbr) {
     history.replaceState(null, '', '#integrations');
     if (fbr === 'pick') fbPickDialog();
-    else toast({ cancel: 'اتلغى تسجيل الدخول بفيسبوك', expired: 'انتهت المهلة، جرّب تاني', error: 'فيسبوك رجّع خطأ: ' + (p.get('m') || '') }[fbr] || fbr, true);
+    else toast({ cancel: 'تم إلغاء تسجيل الدخول بفيسبوك', expired: 'انتهت المهلة، حاول مرة أخرى', error: 'أعاد فيسبوك خطأً: ' + (p.get('m') || '') }[fbr] || fbr, true);
   }
 }
 window.addEventListener('hashchange', route);
@@ -140,4 +142,9 @@ async function start() {
   route();
 }
 setInterval(() => { if (ME && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !$('modal').classList.contains('open') && !lvMenu && !IB.fopen) render(); }, 60000);
+initLang();
+$('langB').textContent = LANG === 'en' ? 'ع' : 'EN';
+$('langB').onclick = () => setLang(LANG === 'en' ? 'ar' : 'en');
+$('langL').textContent = LANG === 'en' ? 'العربية' : 'English';
+$('langL').onclick = () => setLang(LANG === 'en' ? 'ar' : 'en');
 start().catch(() => showLogin());

@@ -89,7 +89,7 @@ r.patch('/leads/:id', wrap(async (req, res) => {
   if (b.value !== undefined) set('value', Number(b.value) || 0);
   if (b.tags || b.add_tags) set('tags', [...new Set([...(b.tags || l.tags || []), ...(b.add_tags || [])].map(String))]);
   if (b.fields) set('cf', JSON.stringify({ ...l.cf, ...(await mapFields(b.fields)) }));
-  if (sets.length) { await q(`UPDATE leads SET ${sets.join(',')}, updated_at=now() WHERE id=$1`, v); await log(l.id, 'اتعدلت البيانات عن طريق API'); fire('lead.updated', { lead_id: l.id }); }
+  if (sets.length) { await q(`UPDATE leads SET ${sets.join(',')}, updated_at=now() WHERE id=$1`, v); await log(l.id, 'تم تعديل البيانات عن طريق API'); fire('lead.updated', { lead_id: l.id }); }
   emitLead(await one('SELECT * FROM leads WHERE id=$1', [l.id]));
   res.json(await leadPayload(l.id));
 }));
@@ -111,7 +111,7 @@ r.post('/leads/:id/tasks', wrap(async (req, res) => {
   const a = (await userByEmail(b.assignee_email)) || (l.agent_id ? { id: l.agent_id } : null);
   const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,type,priority,descr) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',
     [l.id, String(b.text), due, a?.id || null, b.type || 'followup', b.priority || 'normal', String(b.description || '')]);
-  if (a?.id) await notify(a.id, 'task', `تاسك جديد (API): ${b.text} (${l.name})`, l.id, null, t.id);
+  if (a?.id) await notify(a.id, 'task', `مهمة جديدة (API): ${b.text} (${l.name})`, l.id, null, t.id);
   emitLead(l);
   res.status(201).json({ id: t.id });
 }));

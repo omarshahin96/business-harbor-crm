@@ -4,15 +4,15 @@ import crypto from 'node:crypto';
 import { all, q, one } from './db.js';
 
 export const EVENTS = {
-  'lead.created': 'ليد جديد',
-  'lead.updated': 'تعديل بيانات ليد',
-  'lead.stage_changed': 'تغيير مرحلة',
+  'lead.created': 'عميل جديد',
+  'lead.updated': 'تعديل بيانات عميل',
+  'lead.stage_changed': 'تغيير المرحلة',
   'lead.won': 'تم التعاقد',
   'lead.lost': 'خسارة / غير صالح',
-  'lead.assigned': 'تحويل لبياع',
+  'lead.assigned': 'تحويل إلى مندوب',
   'note.created': 'ملاحظة جديدة',
-  'task.created': 'تاسك جديد',
-  'task.done': 'تاسك اتعمل',
+  'task.created': 'مهمة جديدة',
+  'task.done': 'تم إنشاء مهمة',
 };
 
 export async function leadPayload(id) {

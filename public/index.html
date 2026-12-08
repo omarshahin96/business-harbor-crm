@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/app.css?v=5">
+<link rel="stylesheet" href="/css/app.css?v=8">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -59,10 +59,11 @@
 <div class="login" id="login" hidden>
   <form id="loginF">
     <div class="brand"><span class="logo">م</span><div><b>مرسى الأعمال</b><small>نظام إدارة العملاء</small></div></div>
-    <input id="lE" type="email" dir="ltr" placeholder="الإيميل" autocomplete="username" required>
-    <input id="lP" type="password" dir="ltr" placeholder="الباسورد" autocomplete="current-password" required>
+    <input id="lE" type="email" dir="ltr" placeholder="البريد الإلكتروني" autocomplete="username" required>
+    <input id="lP" type="password" dir="ltr" placeholder="كلمة المرور" autocomplete="current-password" required>
     <p class="err" id="loginErr"></p>
-    <button class="btn pri">دخول</button>
+    <button class="btn pri">تسجيل الدخول</button>
+    <button type="button" class="btn ghost sm" id="langL">English</button>
   </form>
 </div>
 
@@ -70,12 +71,12 @@
 <nav class="side" id="nav">
   <div class="brand"><span class="logo">م</span><div><b>مرسى الأعمال</b><small>CRM · فرع تركيا</small></div></div>
   <a href="#dash" data-v="dash"><svg class="i"><use href="#i-dash"/></svg><span class="lbl">لوحة التحكم</span></a>
-  <a href="#leads" data-v="leads"><svg class="i"><use href="#i-users"/></svg><span class="lbl">الليدات</span></a>
+  <a href="#leads" data-v="leads"><svg class="i"><use href="#i-users"/></svg><span class="lbl">العملاء</span></a>
   <a href="#inbox" data-v="inbox"><svg class="i"><use href="#i-chat"/></svg><span class="lbl">المحادثات</span><span class="cnt" id="unreadPill"></span></a>
-  <a href="#tasks" data-v="tasks"><svg class="i"><use href="#i-check"/></svg><span class="lbl">التاسكات</span><span class="cnt" id="taskPill"></span></a>
+  <a href="#tasks" data-v="tasks"><svg class="i"><use href="#i-check"/></svg><span class="lbl">المهام</span><span class="cnt" id="taskPill"></span></a>
   <div class="sec" data-admin>الإدارة</div>
   <a href="#reports" data-v="reports" data-admin><svg class="i"><use href="#i-chart"/></svg><span class="lbl">التقارير</span></a>
-  <a href="#integrations" data-v="integrations"><svg class="i"><use href="#i-plug"/></svg><span class="lbl">الربط</span></a>
+  <a href="#integrations" data-v="integrations"><svg class="i"><use href="#i-plug"/></svg><span class="lbl">التكاملات</span></a>
   <a href="#settings" data-v="settings" data-admin><svg class="i"><use href="#i-gear"/></svg><span class="lbl">الإعدادات</span></a>
   <div class="sp"></div>
   <a class="tog" id="navTog" role="button" title="تصغير القائمة"><svg class="i"><use href="#i-sidebar"/></svg><span class="lbl">تصغير القائمة</span></a>
@@ -83,27 +84,30 @@
 <main>
   <div class="top">
     <h1 id="title"></h1>
-    <div class="gsearch"><svg class="i s"><use href="#i-search"/></svg><input id="gq" type="search" placeholder="ابحث عن عميل بالاسم أو الرقم أو الإيميل" aria-label="بحث" autocomplete="off"><div class="gres" id="gres" hidden></div></div>
-    <button class="btn pri" id="topNew"><svg class="i s"><use href="#i-plus"/></svg><span>ليد جديد</span></button>
+    <div class="gsearch"><svg class="i s"><use href="#i-search"/></svg><input id="gq" type="search" placeholder="ابحث عن عميل بالاسم أو الرقم أو البريد الإلكتروني" aria-label="بحث" autocomplete="off"><div class="gres" id="gres" hidden></div></div>
+    <button class="btn pri" id="topNew"><svg class="i s"><use href="#i-plus"/></svg><span>عميل جديد</span></button>
+    <button class="ib lang" id="langB" title="English / العربية">EN</button>
     <div class="popw"><button class="ib" id="bell" aria-label="التنبيهات"><svg class="i"><use href="#i-bell"/></svg><span class="cnt" id="bellN"></span></button><div class="bellp" id="bellP"></div></div>
     <div class="me"><span class="av" id="meAv"></span><div><b id="meName"></b><small id="meRole"></small></div></div>
-    <button class="ib" id="logout" aria-label="خروج" title="خروج"><svg class="i"><use href="#i-out"/></svg></button>
+    <button class="ib" id="logout" aria-label="تسجيل الخروج" title="تسجيل الخروج"><svg class="i"><use href="#i-out"/></svg></button>
   </div>
   <div class="view" id="view"></div>
 </main>
 </div>
 <div class="scrim" id="scrim"></div>
-<aside class="lp" id="lp" aria-label="كارت العميل"></aside>
-<aside class="fpanel" id="fpanel" aria-label="الفلترة المتقدمة"></aside>
+<aside class="lp" id="lp" aria-label="بطاقة العميل"></aside>
+<aside class="fpanel" id="fpanel" aria-label="التصفية المتقدمة"></aside>
 <div class="modal" id="modal"><div class="dlg" id="dlg" role="dialog" aria-modal="true"></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="/js/core.js?v=5"></script>
-<script src="/js/dash.js?v=5"></script>
-<script src="/js/leads.js?v=5"></script>
-<script src="/js/lead.js?v=5"></script>
-<script src="/js/inbox.js?v=5"></script>
-<script src="/js/tasks.js?v=5"></script>
-<script src="/js/admin.js?v=5"></script>
-<script src="/js/main.js?v=5"></script>
+<script src="/js/core.js?v=8"></script>
+<script src="/js/i18n-en.js?v=8"></script>
+<script src="/js/i18n.js?v=8"></script>
+<script src="/js/dash.js?v=8"></script>
+<script src="/js/leads.js?v=8"></script>
+<script src="/js/lead.js?v=8"></script>
+<script src="/js/inbox.js?v=8"></script>
+<script src="/js/tasks.js?v=8"></script>
+<script src="/js/admin.js?v=8"></script>
+<script src="/js/main.js?v=8"></script>
 </body>
 </html>

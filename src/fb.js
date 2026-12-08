@@ -130,7 +130,7 @@ function mapLead(raw, formName, s) {
     campaign: raw.campaign_name || null, adset: raw.adset_name || null, ad: raw.ad_name || null, form: formName || conf.name || raw.form_id,
     createdAt: raw.created_time ? new Date(raw.created_time) : null,
     answers, note: out.notes.length ? out.notes.join('\n') : null,
-    firstMessage: 'بيانات فورم فيسبوك\n' + lines.join('\n'),
+    firstMessage: 'بيانات نموذج فيسبوك\n' + lines.join('\n'),
   };
 }
 const labelOf = (conf, k) => (conf.questions || []).find((x) => x.key === k)?.label || k.replace(/_/g, ' ');

@@ -83,7 +83,7 @@ export async function seedDemo(n = 48) {
       stage, agent, value, tags, JSON.stringify(cf), JSON.stringify(answers), frm, stage === open[1] ? 1 + Math.floor(rnd() * 3) : touched ? Math.floor(rnd() * 2) : 0,
       JSON.stringify(reached), reason, closedAt, k === 'won' ? closedAt : null, k === 'lost' ? closedAt : null, new Date(created)]);
     const lid = l.id;
-    await q('INSERT INTO activity(lead_id,text,user_id,created_at) VALUES($1,$2,NULL,$3)', [lid, `تم إنشاء الليد من ${{ fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[src]}`, new Date(created)]);
+    await q('INSERT INTO activity(lead_id,text,user_id,created_at) VALUES($1,$2,NULL,$3)', [lid, `تم إنشاء العميل من ${{ fb: 'نموذج فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[src]}`, new Date(created)]);
     for (const [j, id] of Object.keys(reached).entries()) if (j > 0) await q('INSERT INTO activity(lead_id,text,user_id,created_at) VALUES($1,$2,$3,$4)', [lid, `المرحلة: ${s.stages.find((x) => x.id === id)?.n || id}`, agent, reached[id]]);
     if (reason) await q('INSERT INTO activity(lead_id,text,user_id,created_at) VALUES($1,$2,$3,$4)', [lid, `المرحلة: ${s.stages[idx].n} · السبب: ${reason}`, agent, closedAt]);
     // chat
@@ -106,7 +106,7 @@ export async function seedDemo(n = 48) {
       const due = now + pick([-26 * H, -3 * H, 2 * H, 5 * H, 26 * H, 3 * D, 6 * D]);
       await q('INSERT INTO tasks(lead_id,text,due_at,assignee,type,priority,created_by,created_at) VALUES($1,$2,$3,$4,$5,$6,$4,$7)', [lid, text, new Date(due), agent, type, pick(['normal', 'normal', 'high', 'low']), new Date(created + H)]);
     }
-    if (touched && rnd() < 0.5) await q('INSERT INTO tasks(lead_id,text,due_at,assignee,type,done,done_at,created_by,created_at) VALUES($1,$2,$3,$4,$5,true,$3,$4,$6)', [lid, 'أول تواصل مع الليد', new Date(created + 20 * MIN), agent, 'call', new Date(created)]);
+    if (touched && rnd() < 0.5) await q('INSERT INTO tasks(lead_id,text,due_at,assignee,type,done,done_at,created_by,created_at) VALUES($1,$2,$3,$4,$5,true,$3,$4,$6)', [lid, 'أول تواصل مع العميل', new Date(created + 20 * MIN), agent, 'call', new Date(created)]);
     made++;
   }
   return made;

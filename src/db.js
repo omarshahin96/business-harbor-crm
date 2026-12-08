@@ -16,15 +16,15 @@ export const DEFAULT_SETTINGS = {
   stages: [
     { id: 'new', en: 'New Lead', n: 'جديد', sla: 'الرد خلال 15 دقيقة', k: 'open' },
     { id: 'noans', en: 'No Answer', n: 'لم يرد', sla: '3 محاولات ثم تحويل', k: 'open' },
-    { id: 'interested', en: 'Interested', n: 'مهتم', sla: 'دراسة الطلب والأوراق', k: 'open' },
-    { id: 'meeting', en: 'Meeting', n: 'اجتماع', sla: 'محدد أو تم', k: 'open' },
+    { id: 'interested', en: 'Interested', n: 'مهتم', sla: 'دراسة الطلب والمستندات', k: 'open' },
+    { id: 'meeting', en: 'Meeting', n: 'اجتماع', sla: 'محدد أو مكتمل', k: 'open' },
     { id: 'proposal', en: 'Proposal & Negotiation', n: 'العرض والتفاوض', sla: 'ملف العرض + القيمة', k: 'open' },
-    { id: 'won', en: 'Won', n: 'تم التعاقد', sla: 'العقد موقع', k: 'won' },
-    { id: 'lost', en: 'Lost', n: 'عميل لم يكمل', sla: 'سبب إجباري', k: 'lost' },
-    { id: 'junk', en: 'Junk', n: 'ليد غير صالح', sla: 'سبب إجباري', k: 'junk' },
+    { id: 'won', en: 'Won', n: 'تم التعاقد', sla: 'العقد موقّع', k: 'won' },
+    { id: 'lost', en: 'Lost', n: 'عميل لم يكمل', sla: 'سبب إلزامي', k: 'lost' },
+    { id: 'junk', en: 'Junk', n: 'عميل غير صالح', sla: 'سبب إلزامي', k: 'junk' },
   ],
-  lostReasons: ['لم يرد بعد المتابعة', 'غير مهتم', 'السعر', 'مش دلوقتي', 'غير مؤهل للترخيص', 'اختار جهة تانية'],
-  junkReasons: ['رقم غلط', 'مكرر', 'سبام', 'بيدور على شغل', 'خدمة مش بنقدمها'],
+  lostReasons: ['لم يرد بعد المتابعة', 'غير مهتم', 'السعر', 'ليس الآن', 'غير مؤهل للترخيص', 'اختار جهة أخرى'],
+  junkReasons: ['رقم خاطئ', 'مكرر', 'رسائل مزعجة', 'يبحث عن عمل', 'خدمة لا نقدمها'],
   tags: ['Round 2', 'لاحقاً', 'No-show', 'BD/PR', 'VIP'],
   method: 'rr',
   rr: 0,
@@ -98,6 +98,15 @@ export async function migrate() {
     CREATE TABLE IF NOT EXISTS webhooks(
       id serial PRIMARY KEY, url text NOT NULL, events text[] NOT NULL DEFAULT '{}', secret text NOT NULL, active boolean NOT NULL DEFAULT true,
       last_status text, last_at timestamptz, created_at timestamptz DEFAULT now());`);
+  // wording v6: move the stored default texts from colloquial to standard Arabic (custom texts are left alone)
+  const MSA = { 'دراسة الطلب والأوراق': 'دراسة الطلب والمستندات', 'محدد أو تم': 'محدد أو مكتمل', 'العقد موقع': 'العقد موقّع', 'سبب إجباري': 'سبب إلزامي', 'ليد غير صالح': 'عميل غير صالح',
+    'مش دلوقتي': 'ليس الآن', 'اختار جهة تانية': 'اختار جهة أخرى', 'رقم غلط': 'رقم خاطئ', 'سبام': 'رسائل مزعجة', 'بيدور على شغل': 'يبحث عن عمل', 'خدمة مش بنقدمها': 'خدمة لا نقدمها' };
+  const fix = (x) => MSA[x] ?? x;
+  for (const r of await all("SELECT key,value FROM settings WHERE key IN ('stages','lostReasons','junkReasons')")) {
+    const v = r.key === 'stages' ? r.value.map((st) => ({ ...st, n: fix(st.n), sla: fix(st.sla) })) : r.value.map(fix);
+    if (JSON.stringify(v) !== JSON.stringify(r.value)) await q('UPDATE settings SET value=$2 WHERE key=$1', [r.key, JSON.stringify(v)]);
+  }
+  for (const [a, b] of Object.entries(MSA)) await q('UPDATE leads SET close_reason=$2 WHERE close_reason=$1', [a, b]);
   // won/lost dates: first time the lead reached a won/lost stage
   await q(`UPDATE leads SET won_at = closed_at WHERE won_at IS NULL AND closed_at IS NOT NULL AND stage IN ('won')`);
   await q(`UPDATE leads SET lost_at = closed_at WHERE lost_at IS NULL AND closed_at IS NOT NULL AND stage IN ('lost')`);
