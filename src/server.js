@@ -379,6 +379,16 @@ app.get('/api/wa', wrap(async (req, res) => {
 }));
 const waTarget = (req) => (req.user.role === 'admin' && req.body.uid ? +req.body.uid : req.user.id);
 app.post('/api/wa/connect', wrap(async (req, res) => res.json(await wa.start(waTarget(req)))));
+const waOwner = (req, v) => (req.user.role === 'admin' && v ? +v : req.user.id);
+app.get('/api/wa/history', wrap(async (req, res) => res.json(await wa.historyList(waOwner(req, req.query.uid)))));
+app.post('/api/wa/history/import', wrap(async (req, res) => {
+  const jids = (req.body.jids || []).map(String).slice(0, 500);
+  res.json({ leads: await wa.historyImport(waOwner(req, req.body.uid), jids, req.user.id) });
+}));
+app.post('/api/wa/history/hide', wrap(async (req, res) => {
+  await wa.historyHide(waOwner(req, req.body.uid), (req.body.jids || []).map(String), req.body.hidden !== false);
+  res.json({ ok: true });
+}));
 app.post('/api/wa/logout', wrap(async (req, res) => { await wa.logout(waTarget(req)); res.json({ ok: true }); }));
 
 // ---------- Facebook ----------

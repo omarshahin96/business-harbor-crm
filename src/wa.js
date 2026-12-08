@@ -7,7 +7,7 @@ import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers,
   isJidGroup, isJidBroadcast, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser,
 } from '@whiskeysockets/baileys';
-import { q, one, getSettings, findLeadByPhone, log } from './db.js';
+import { q, one, all, getSettings, findLeadByPhone, log } from './db.js';
 import { createLead, notify, resolveNotifs } from './leads.js';
 import { emit, emitLead } from './bus.js';
 
@@ -56,7 +56,7 @@ async function phoneOf(sock, key) {
   return null;
 }
 
-async function handleMessage(uid, sock, m) {
+async function handleMessage(uid, sock, m, type = 'notify') {
   const jid = m.key?.remoteJid;
   if (!jid || isJidGroup(jid) || isJidBroadcast(jid) || isJidNewsletter(jid) || isJidStatusBroadcast(jid)) return;
   const body = textOf(m);
@@ -74,6 +74,8 @@ async function handleMessage(uid, sock, m) {
   let isNew = false;
   if (!lead) {
     if (fromMe) return skip('own message to a non-lead');
+    // catch-up batches right after linking are old chats: list them for import instead of creating leads
+    if (type !== 'notify') { await ingestHistory(uid, { messages: [m] }, sock); return skip('old chat, kept for import'); }
     const s = await getSettings();
     if (!s.waAutoCreate) return skip('auto-create off');
     const owner = await one('SELECT id, in_pool, active FROM users WHERE id=$1', [uid]);
@@ -106,6 +108,113 @@ async function handleMessage(uid, sock, m) {
   emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [lead.id]));
 }
 
+// ---------- old chats (WhatsApp sends them once, right after linking) ----------
+const skipJid = (j) => !j || isJidGroup(j) || isJidBroadcast(j) || isJidNewsletter(j) || isJidStatusBroadcast(j) || j.endsWith('@newsletter');
+const pnOf = (j) => (j && j.endsWith('@s.whatsapp.net') ? j.split('@')[0].split(':')[0] : null);
+
+export async function ingestHistory(uid, { chats = [], contacts = [], messages = [], lidPnMappings = [] }, sock = null) {
+  const lid2pn = new Map(lidPnMappings.map((x) => [x.lid, x.pn]));
+  const names = new Map();
+  for (const c of contacts) {
+    const nm = c.name || c.notify || c.verifiedName;
+    for (const id of [c.id, c.lid, c.phoneNumber]) if (id && nm) names.set(id, nm);
+    if (c.lid && c.phoneNumber) lid2pn.set(c.lid, c.phoneNumber);
+  }
+  const phoneFor = async (jid, key) => {
+    let p = pnOf(jid) || pnOf(key?.remoteJidAlt) || pnOf(lid2pn.get(jid));
+    if (!p && sock && jid.endsWith('@lid')) { try { p = pnOf(await sock.signalRepository?.lidMapping?.getPNForLID(jid)); } catch { /* ignore */ } }
+    return p;
+  };
+  const touched = new Map(); // jid -> {phone,name}
+  const note = async (jid, key, name) => {
+    if (!touched.has(jid)) touched.set(jid, { phone: await phoneFor(jid, key), name: null });
+    const t = touched.get(jid);
+    if (!t.name) t.name = names.get(jid) || name || null;
+    return t;
+  };
+  for (const c of chats) if (!skipJid(c.id)) await note(c.id, null, c.name);
+  let saved = 0;
+  for (const m of messages) {
+    const jid = m.key?.remoteJid;
+    if (skipJid(jid) || !m.key.id) continue;
+    const body = textOf(m);
+    if (body == null) continue;
+    await note(jid, m.key, m.key.fromMe ? null : m.pushName);
+    const ts = new Date((Number(m.messageTimestamp) || 0) * 1000);
+    if (!+ts) continue;
+    const r = await q('INSERT INTO wa_hist(uid,jid,wa_id,from_me,body,ts) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING', [uid, jid, m.key.id, !!m.key.fromMe, body, ts]);
+    saved += r.rowCount;
+  }
+  for (const [jid, t] of touched) {
+    const last = await one('SELECT body, from_me, ts, (SELECT count(*) FROM wa_hist WHERE uid=$1 AND jid=$2)::int n FROM wa_hist WHERE uid=$1 AND jid=$2 ORDER BY ts DESC LIMIT 1', [uid, jid]);
+    if (!last) continue; // a chat with no text messages is not worth importing
+    await q(`INSERT INTO wa_chats(uid,jid,name,phone,last_at,last_text,last_dir,n) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT (uid,jid) DO UPDATE SET name=COALESCE(EXCLUDED.name,wa_chats.name), phone=COALESCE(EXCLUDED.phone,wa_chats.phone),
+      last_at=EXCLUDED.last_at, last_text=EXCLUDED.last_text, last_dir=EXCLUDED.last_dir, n=EXCLUDED.n`,
+    [uid, jid, t.name, t.phone, last.ts, last.body.slice(0, 200), last.from_me ? 'out' : 'in', last.n]);
+  }
+  // chats that belong to leads already in the CRM: add the old messages to them straight away
+  const linked = await autoLinkHistory(uid);
+  if (saved || touched.size) console.log('wa history', uid, 'messages', saved, 'chats', touched.size, 'linked', linked);
+  if (saved) emit('wahist', { uid }, (u) => u.role === 'admin' || u.id === uid);
+  return { saved, chats: touched.size, linked };
+}
+
+async function autoLinkHistory(uid) {
+  const rows = await all('SELECT jid, phone FROM wa_chats WHERE uid=$1 AND lead_id IS NULL AND NOT hidden', [uid]);
+  let n = 0;
+  for (const c of rows) {
+    const lead = (c.phone && (await findLeadByPhone(c.phone))) || (await one('SELECT * FROM leads WHERE wa_jid=$1 LIMIT 1', [c.jid]));
+    if (lead) { await moveHistory(uid, c.jid, lead.id); n++; }
+  }
+  return n;
+}
+
+async function moveHistory(uid, jid, leadId) {
+  await q(`INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at)
+    SELECT $3, CASE WHEN from_me THEN 'out' ELSE 'in' END, body, wa_id, uid, ts FROM wa_hist WHERE uid=$1 AND jid=$2 ON CONFLICT DO NOTHING`, [uid, jid, leadId]);
+  await q('UPDATE wa_chats SET lead_id=$3 WHERE uid=$1 AND jid=$2', [uid, jid, leadId]);
+  // keep the lead's "last message" in step, without raising unread counts for old messages
+  await q(`UPDATE leads l SET last_msg_at=m.created_at, last_msg_text=left(m.body,300), last_msg_dir=m.dir,
+      last_in_at=GREATEST(l.last_in_at, (SELECT max(created_at) FROM messages WHERE lead_id=l.id AND dir='in')),
+      last_out_at=GREATEST(l.last_out_at, (SELECT max(created_at) FROM messages WHERE lead_id=l.id AND dir='out')),
+      wa_jid=COALESCE(l.wa_jid,$2), wa_user=COALESCE(l.wa_user,$3)
+    FROM (SELECT created_at, body, dir FROM messages WHERE lead_id=$1 AND dir IN ('in','out') ORDER BY created_at DESC LIMIT 1) m
+    WHERE l.id=$1 AND (l.last_msg_at IS NULL OR m.created_at >= l.last_msg_at)`, [leadId, jid, uid]);
+}
+
+export async function historyList(uid) {
+  return all(`SELECT c.jid, c.name, c.phone, c.last_at, c.last_text, c.last_dir, c.n, c.lead_id, l.name lead_name
+    FROM wa_chats c LEFT JOIN leads l ON l.id=c.lead_id WHERE c.uid=$1 AND NOT c.hidden ORDER BY c.last_at DESC NULLS LAST LIMIT 2000`, [uid]);
+}
+
+export async function historyImport(uid, jids, by) {
+  const owner = await one('SELECT id, in_pool, active FROM users WHERE id=$1', [uid]);
+  const out = [];
+  for (const jid of jids) {
+    const c = await one('SELECT * FROM wa_chats WHERE uid=$1 AND jid=$2', [uid, jid]);
+    if (!c) continue;
+    let leadId = c.lead_id;
+    if (!leadId) {
+      const lead = (c.phone && (await findLeadByPhone(c.phone))) || (await createLead(
+        { name: c.name || (c.phone ? '+' + c.phone : 'عميل واتساب'), phone: c.phone || '', src: 'wa', agentId: owner?.active ? uid : null,
+          createdAt: (await one('SELECT min(ts) t FROM wa_hist WHERE uid=$1 AND jid=$2', [uid, jid]))?.t },
+        { by, distribute: false }));
+      if (!lead) continue;
+      leadId = lead.id;
+      await log(leadId, 'استُورد من محادثات واتساب القديمة', by);
+    }
+    await moveHistory(uid, jid, leadId);
+    out.push(leadId);
+  }
+  for (const id of out) emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [id]));
+  return out;
+}
+
+export async function historyHide(uid, jids, hidden = true) {
+  await q('UPDATE wa_chats SET hidden=$3 WHERE uid=$1 AND jid = ANY($2)', [uid, jids, hidden]);
+}
+
 export async function start(uid) {
   const prev = sessions.get(uid);
   if (prev?.sock && ['open', 'connecting', 'qr'].includes(prev.status)) return publicState(uid);
@@ -115,8 +224,8 @@ export async function start(uid) {
   let version;
   try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* use default */ }
   const sock = makeWASocket({
-    auth: state, logger, version, browser: Browsers.macOS('Chrome'),
-    markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false,
+    auth: state, logger, version, browser: Browsers.macOS('Desktop'),
+    markOnlineOnConnect: false, syncFullHistory: true, shouldSyncHistoryMessage: () => true, generateHighQualityLinkPreview: false,
   });
   const sess = { sock, status: 'connecting', qr: null, me: prev?.me || null, qrCount: 0, sent: prev?.sent || [] };
   sessions.set(uid, sess);
@@ -153,11 +262,12 @@ export async function start(uid) {
       setTimeout(() => { if (sessions.get(uid) === sess) { sess.status = 'reconnecting'; sessions.delete(uid); start(uid).catch(console.error); } }, 3000);
     }
   });
+  sock.ev.on('messaging-history.set', (h) => ingestHistory(uid, h, sock).catch((e) => console.error('wa history', e)));
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
     console.log('wa upsert', uid, type, messages.length);
     for (const m of messages) {
-      try { await handleMessage(uid, sock, m); } catch (e) { console.error('wa message error', e); }
+      try { await handleMessage(uid, sock, m, type); } catch (e) { console.error('wa message error', e); }
     }
   });
   return publicState(uid);

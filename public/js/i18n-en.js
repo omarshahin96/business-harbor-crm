@@ -1263,6 +1263,14 @@ const I18N_EN = {
 "وصلت إلى الحد الأقصى": "Limit reached"
 };
 const I18N_EXTRA = {
+  'عرض {n} عميل محتمل': 'Show {n} leads', 'عميل صالح': 'valid leads', 'عميل محتمل صالح': 'valid leads',
+  'المحادثات القديمة': 'Old chats', 'لم تُستورد': 'not imported', 'مستوردة': 'Imported', 'كلها مستوردة': 'All imported', 'تحديد الكل': 'Select all',
+  'استيراد {n} كعملاء': 'Import {n} as leads', 'استيراد كعملاء': 'Import as leads', 'إخفاء من القائمة': 'Hide from list', 'فتح العميل': 'Open lead',
+  'ابحث بالاسم أو الرقم أو نص الرسالة': 'Search by name, number or message text', 'أنت:': 'You:', 'رسالة': 'messages', 'جهة اتصال بدون رقم ظاهر': 'Contact with hidden number',
+  'محادثة من واتساب': 'WhatsApp chats', 'اختر محادثات العملاء فقط': 'Pick client chats only', 'المحادثات الشخصية لا تُستورد': 'personal chats are not imported',
+  'جارٍ الاستيراد...': 'Importing...', 'تم استيراد {n} عميل مع رسائلهم ✓': '{n} leads imported with their messages ✓', 'استُورد من محادثات واتساب القديمة': 'Imported from old WhatsApp chats',
+  'لم تصل محادثات قديمة بعد. تصل مرة واحدة عند ربط الرقم، فإذا ربطته قبل هذه الميزة افصله واربطه من جديد.': 'No old chats received yet. WhatsApp sends them once, when the number is linked. If you linked it before this feature, unlink and link it again.',
+  'عميل واتساب': 'WhatsApp client', 'لا توجد محادثات قديمة': 'No old chats', 'لا توجد نتائج': 'No results',
   'زراعة شعر': 'Hair transplant', 'أسنان': 'Dental', 'تجميل': 'Cosmetic', 'نقل إلى': 'Move to', 'عرض': 'Show',
   'مرسى الأعمال': 'Business Harbor', 'مرسى الأعمال CRM': 'Business Harbor CRM', 'العربية': 'العربية', 'ع': 'ع',
   'بيانات تجريبية': 'Demo data', 'إضافة بيانات تجريبية': 'Add demo data', 'حذف البيانات التجريبية': 'Remove demo data',

@@ -97,7 +97,14 @@ export async function migrate() {
       created_by int, created_at timestamptz DEFAULT now(), last_used_at timestamptz, revoked boolean NOT NULL DEFAULT false);
     CREATE TABLE IF NOT EXISTS webhooks(
       id serial PRIMARY KEY, url text NOT NULL, events text[] NOT NULL DEFAULT '{}', secret text NOT NULL, active boolean NOT NULL DEFAULT true,
-      last_status text, last_at timestamptz, created_at timestamptz DEFAULT now());`);
+      last_status text, last_at timestamptz, created_at timestamptz DEFAULT now());
+    CREATE TABLE IF NOT EXISTS wa_chats(
+      uid int NOT NULL, jid text NOT NULL, name text, phone text, last_at timestamptz, last_text text, last_dir text,
+      n int NOT NULL DEFAULT 0, lead_id int, hidden boolean NOT NULL DEFAULT false, PRIMARY KEY(uid, jid));
+    CREATE TABLE IF NOT EXISTS wa_hist(
+      uid int NOT NULL, jid text NOT NULL, wa_id text NOT NULL, from_me boolean NOT NULL, body text NOT NULL, ts timestamptz NOT NULL,
+      PRIMARY KEY(uid, wa_id));
+    CREATE INDEX IF NOT EXISTS wa_hist_chat ON wa_hist(uid, jid, ts);`);
   // wording v6: move the stored default texts from colloquial to standard Arabic (custom texts are left alone)
   const MSA = { 'دراسة الطلب والأوراق': 'دراسة الطلب والمستندات', 'محدد أو تم': 'محدد أو مكتمل', 'العقد موقع': 'العقد موقّع', 'سبب إجباري': 'سبب إلزامي', 'ليد غير صالح': 'عميل غير صالح',
     'مش دلوقتي': 'ليس الآن', 'اختار جهة تانية': 'اختار جهة أخرى', 'رقم غلط': 'رقم خاطئ', 'سبام': 'رسائل مزعجة', 'بيدور على شغل': 'يبحث عن عمل', 'خدمة مش بنقدمها': 'خدمة لا نقدمها' };

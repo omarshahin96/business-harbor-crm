@@ -4,7 +4,7 @@
 const DICT = {};
 const NUMX = /\d+(?:[.,]\d+)*/g;
 const ARX = /[؀-ۿ][؀-ۿ\s،؟:.\-/…%0-9]*[؀-ۿ]|[؀-ۿ]/g;
-const normKey = (s) => s.trim().replace(NUMX, '{n}').replace(/\s+/g, ' ');
+const normKey = (s) => s.trim().replace(NUMX, '{n}').replace(/\s+/g, ' ').replace(/[.:؟?!،؛]+$/, '');
 function addDict(map) { for (const [k, v] of Object.entries(map || {})) { const nk = normKey(k); if (nk && v != null && !(nk in DICT)) DICT[nk] = v; } }
 if (typeof I18N_EXTRA !== 'undefined') addDict(I18N_EXTRA);
 if (typeof I18N_EN !== 'undefined') addDict(I18N_EN);
@@ -12,7 +12,8 @@ function lk(s) {
   const k = normKey(s); const v = DICT[k];
   if (v == null) return null;
   const nums = s.match(NUMX) || []; let i = 0;
-  return v.replace(/\{n\}/g, () => nums[i++] ?? '');
+  const out = v.replace(/\{n\}/g, () => nums[i++] ?? '');
+  return /[.!?]$/.test(out) && !/[.!؟]\s*$/.test(s) ? out.slice(0, -1) : out;
 }
 function trSeg(seg) {
   const hit = lk(seg); if (hit != null) return hit;
@@ -24,6 +25,9 @@ function trSeg(seg) {
 }
 function tr(text) {
   if (LANG !== 'en' || !text || !/[؀-ۿ]/.test(text)) return text;
+  // "3 من 5" means "3 of 5", not "3 from 5"
+  text = text.replace(/(\d[\d,.]*)\s*(عميل محتمل|عملاء محتملين|عملاء|عميل)(?![؀-ۿ])/g, (m, n) => n + (n === '1' ? ' lead' : ' leads'));
+  text = text.replace(/(^|\d)(\s*)من(\s*)(?=\d)/g, '$1$2of$3');
   return text.replace(ARX, trSeg).replace(/،/g, ',').replace(/؟/g, '?').replace(/؛/g, ';');
 }
 const SKIP = '[dir=auto],[translate=no],textarea,script,style,.notr';

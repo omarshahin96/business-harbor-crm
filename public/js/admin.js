@@ -1,4 +1,5 @@
 // Settings (team, distribution, pipeline, fields, API keys, webhooks) and Integrations (WhatsApp, Facebook lead forms)
+let WAH = {}, WHF = { q: '', t: 'new', sel: new Set() };
 let setTab = 'team', KEYS = null, HOOKS = null, NEWKEY = null, FBF = null, FBP = null;
 const STABS = [['team', 'الفريق', 'users'], ['dist', 'التوزيع والمهلة', 'bolt'], ['stages', 'المراحل والأسباب', 'kanban'], ['fields', 'الحقول والوسوم', 'list'], ['api', 'المفاتيح API', 'key'], ['hooks', 'Webhooks', 'link']];
 const RF = () => [['src', 'المصدر'], ['campaign', 'اسم الحملة'], ['form', 'اسم النموذج'], ['adset', 'المجموعة الإعلانية'], ['ad', 'الإعلان'], ...S.fields.map((f) => ['cf:' + f.id, f.n])];
@@ -107,7 +108,47 @@ function waBlock(u) {
   const st = { open: `<span class="tag good">متصل${w.me ? ' · <bdi dir="ltr">+' + esc(w.me) + '</bdi>' : ''}</span>`, qr: '<span class="tag pri">امسح الرمز</span>', connecting: '<span class="tag">جارٍ الاتصال...</span>', reconnecting: '<span class="tag">جارٍ الاتصال...</span>', disconnected: '<span class="tag bad">غير متصل</span>' }[w.status] || esc(w.status);
   return `<div class="card"><div class="bd"><div class="ihead"><span class="lg" style="background:#16824b">${ico('wa')}</span><div class="grow"><h3>${me ? 'رقم الواتساب الخاص بي' : 'واتساب ' + esc(u.name)}</h3><p>${st}</p></div></div>${w.error ? `<p class="sm" style="color:var(--warn);margin-top:8px">${esc(w.error)}</p>` : ''}
 ${w.status === 'qr' && w.qr ? `<img class="qr" src="${esc(w.qr)}" alt="رمز QR لربط واتساب"><ol class="steps"><li>افتح واتساب على الهاتف</li><li>الإعدادات ← الأجهزة المرتبطة</li><li>اربط جهازاً، وامسح هذا الرمز</li></ol>` : ''}
-${w.status === 'open' ? `<p class="sm muted" style="margin:10px 0">تظهر جميع رسائل العملاء على هذا الرقم في المحادثات وفي بطاقة كل عميل.</p><button class="btn sm danger" data-wl="${u.id}">فصل الرقم</button>` : w.status === 'disconnected' ? `<div style="margin-top:12px"><button class="btn pri" data-wc="${u.id}">ربط واتساب</button></div>` : ''}</div></div>`;
+${w.status === 'open' ? `<p class="sm muted" style="margin:10px 0">تظهر جميع رسائل العملاء على هذا الرقم في المحادثات وفي بطاقة كل عميل.</p>` : ''}
+<div class="row wrap" style="margin-top:10px">${w.status === 'open' ? `<button class="btn sm danger" data-wl="${u.id}">فصل الرقم</button>` : w.status === 'disconnected' ? `<button class="btn pri" data-wc="${u.id}">ربط واتساب</button>` : ''}${histBtn(u.id)}</div></div></div>`;
+}
+function histBtn(uid) {
+  const h = WAH[uid];
+  if (!h) return '';
+  const pend = h.filter((c) => !c.lead_id).length;
+  return h.length ? `<button class="btn sm" data-wh="${uid}">${ico('wa', 's')}المحادثات القديمة <span class="tag ${pend ? 'pri' : ''}">${pend ? pend + ' لم تُستورد' : 'كلها مستوردة'}</span></button>`
+    : `<span class="sm faint">لم تصل محادثات قديمة بعد. تصل مرة واحدة عند ربط الرقم، فإذا ربطته قبل هذه الميزة افصله واربطه من جديد.</span>`;
+}
+function loadHist(uids) {
+  uids.filter((id) => !WAH[id]).forEach((id) => { WAH[id] = null; api('/api/wa/history?uid=' + id).then((r) => { WAH[id] = r; if (view === 'integrations') render(); }).catch(() => { WAH[id] = []; }); });
+}
+function histDialog(uid) {
+  const L = WAH[uid] || [];
+  const nm = (c) => c.name || (c.phone ? '+' + c.phone : 'جهة اتصال بدون رقم ظاهر');
+  const q = WHF.q.trim().toLowerCase();
+  const rows = L.filter((c) => (WHF.t === 'all' || (WHF.t === 'new' ? !c.lead_id : !!c.lead_id)) && (!q || (nm(c) + ' ' + (c.phone || '') + ' ' + (c.last_text || '')).toLowerCase().includes(q)));
+  const pend = L.filter((c) => !c.lead_id).length;
+  const sel = [...WHF.sel].filter((j) => rows.some((c) => c.jid === j && !c.lead_id));
+  dialog(`${dHead('المحادثات القديمة', `${L.length} محادثة من واتساب · ${pend} لم تُستورد. اختر محادثات العملاء فقط؛ المحادثات الشخصية لا تُستورد.`)}
+<div class="db whd"><div class="row wrap"><div class="seg">${[['new', 'لم تُستورد'], ['done', 'مستوردة'], ['all', 'الكل']].map(([k, n]) => `<button data-wt="${k}" class="${WHF.t === k ? 'on' : ''}">${n}</button>`).join('')}</div><input id="whQ" class="grow" placeholder="ابحث بالاسم أو الرقم أو نص الرسالة" value="${esc(WHF.q)}"></div>
+<div class="whl">${rows.length ? `${WHF.t !== 'done' ? `<label class="whr hd"><input type="checkbox" id="whAll" ${sel.length && sel.length === rows.filter((c) => !c.lead_id).length ? 'checked' : ''}><span>تحديد الكل (${rows.filter((c) => !c.lead_id).length})</span></label>` : ''}${rows.slice(0, 400).map((c) => `<label class="whr${c.lead_id ? ' done' : ''}">${c.lead_id ? `<span class="tag good">${ico('check', 's')}</span>` : `<input type="checkbox" data-wj="${esc(c.jid)}" ${WHF.sel.has(c.jid) ? 'checked' : ''}>`}<span class="av" style="--c:${colorOf(nm(c))}">${ini(nm(c))}</span><span class="grow whm"><b dir="auto">${esc(nm(c))}</b>${c.phone && c.name ? ` <bdi class="faint sm" dir="ltr">+${esc(c.phone)}</bdi>` : ''}<small dir="auto">${c.last_dir === 'out' ? 'أنت: ' : ''}${esc(c.last_text || '')}</small></span><span class="sm faint" style="text-align:end">${c.last_at ? dShort(c.last_at) : ''}<br>${c.n} رسالة${c.lead_id ? `<br><a data-wo="${c.lead_id}">فتح العميل</a>` : ''}</span></label>`).join('')}` : `<p class="empty">${L.length ? 'لا توجد نتائج' : 'لا توجد محادثات قديمة'}</p>`}</div></div>
+<div class="df"><button class="btn pri" id="whImp" ${sel.length ? '' : 'disabled'}>استيراد ${sel.length || ''} كعملاء</button><button class="btn" id="whHide" ${sel.length ? '' : 'disabled'}>إخفاء من القائمة</button><span class="grow"></span><button class="btn" data-close>إغلاق</button></div>`, true);
+  bindClose();
+  const d = $('dlg');
+  d.querySelectorAll('[data-wt]').forEach((b) => (b.onclick = () => { WHF.t = b.dataset.wt; histDialog(uid); }));
+  const qi = $('whQ'); qi.oninput = () => { WHF.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => { histDialog(uid); const n = $('whQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+  d.querySelectorAll('[data-wj]').forEach((c) => (c.onchange = () => { c.checked ? WHF.sel.add(c.dataset.wj) : WHF.sel.delete(c.dataset.wj); histDialog(uid); }));
+  if ($('whAll')) $('whAll').onchange = (e) => { rows.filter((c) => !c.lead_id).forEach((c) => (e.target.checked ? WHF.sel.add(c.jid) : WHF.sel.delete(c.jid))); histDialog(uid); };
+  d.querySelectorAll('[data-wo]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); closeDialog(); openLead(+a.dataset.wo); }));
+  $('whImp').onclick = async () => {
+    $('whImp').disabled = true; $('whImp').textContent = 'جارٍ الاستيراد...';
+    const r = await tryApi(() => api('/api/wa/history/import', { method: 'POST', body: { uid, jids: sel } }));
+    if (r) { toast(`تم استيراد ${r.leads.length} عميل مع رسائلهم ✓`); WHF.sel.clear(); WAH[uid] = await api('/api/wa/history?uid=' + uid); await refresh(); histDialog(uid); }
+  };
+  $('whHide').onclick = async () => {
+    await tryApi(() => api('/api/wa/history/hide', { method: 'POST', body: { uid, jids: sel } }));
+    WHF.sel.clear(); WAH[uid] = await api('/api/wa/history?uid=' + uid); histDialog(uid); if (view === 'integrations') render();
+  };
+
 }
 function fbStatus(fb) {
   const sub = fb.subscribed;
@@ -120,6 +161,7 @@ function fbStatus(fb) {
 ${fb.connectedBy ? `<div><span>رُبطت بواسطة</span><b>${esc(fb.connectedBy)} · ${dShort(fb.connectedAt)}</b></div>` : ''}</div>${fb.lastError ? `<p class="sm" style="color:var(--bad);margin-top:8px">آخر خطأ: ${esc(fb.lastError)}</p>` : ''}`;
 }
 V.integrations = () => {
+  loadHist([ME.id, ...(isAdmin() ? USERS.filter((u) => u.id !== ME.id && u.active).map((u) => u.id) : [])]);
   const fb = S.fb || {};
   if (isAdmin() && fb.enabled && FBF == null) { FBF = []; api('/api/fb/forms2').then((r) => { FBF = r.forms || []; if (view === 'integrations') render(); }).catch((e) => { FBF = []; FBF.err = e.message; if (view === 'integrations') render(); }); }
   const needs = (FBF || []).filter((f) => f.needs).length;
@@ -164,6 +206,7 @@ async function fbPickDialog() {
   }));
 }
 B.integrations = (v) => {
+  v.querySelectorAll('[data-wh]').forEach((b) => (b.onclick = () => { WHF.sel.clear(); WHF.q = ''; WHF.t = 'new'; histDialog(+b.dataset.wh); }));
   v.querySelectorAll('[data-wc]').forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = 'جارٍ تجهيز الرمز...'; const r = await tryApi(() => api('/api/wa/connect', { method: 'POST', body: { uid: +b.dataset.wc } })); if (r) setWA(r); }));
   v.querySelectorAll('[data-wl]').forEach((b) => (b.onclick = async () => { if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'هل أنت متأكد؟ اضغط مرة أخرى'; return; } await tryApi(() => api('/api/wa/logout', { method: 'POST', body: { uid: +b.dataset.wl } }), 'تم فصل الرقم'); }));
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };

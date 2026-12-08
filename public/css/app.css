@@ -1,4 +1,4 @@
-/* Business Harbor CRM v4 — brand: navy #26488A, purple #6E3287, IBM Plex Sans Arabic */
+/* Business Harbor CRM v4 — brand: navy #26488A, purple #6E3287, Almarai (Saudi typeface) */
 :root{color-scheme:light;
   --bg:#f5f6fa;--panel:#fff;--s1:#f8f9fc;--s2:#f1f3f8;--s3:#e9ecf4;
   --ink:#0f1733;--ink2:#2b3352;--muted:#626a87;--faint:#9ba1b8;--line:#e6e8f0;--line2:#d9dce7;
@@ -6,7 +6,7 @@
   --sec:#6E3287;--sec-s:#f4ecf8;
   --good:#16824b;--good-s:#e4f5ec;--bad:#c63535;--bad-s:#fdeded;--warn:#b26b0a;--warn-s:#fdf3e2;--info:#0b7285;--info-s:#e3f4f7;
   --note:#fff9e6;--note-l:#f2dc94;--wa:#eef1f6;--out:#dcf3e4;
-  --f:"IBM Plex Sans Arabic",Tahoma,"Segoe UI",sans-serif;
+  --f:"Almarai",Tahoma,"Segoe UI",sans-serif;
   --r:10px;--r2:14px;
   --sh1:0 1px 2px rgba(15,23,51,.06);--sh2:0 4px 14px rgba(15,23,51,.07),0 1px 3px rgba(15,23,51,.05);--sh3:0 24px 60px rgba(15,23,51,.22);
 }
@@ -382,7 +382,7 @@ tr.tot td{font-weight:700;background:var(--s1)}
 .ilist .hd{padding:12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
 .ilist .hd .row input{flex:1}
 .ilist .tabsm{display:flex;gap:2px;overflow:auto}
-.ilist .tabsm button{flex:1;padding:6px 4px;font-size:12px;font-weight:600;color:var(--muted);border-radius:7px;white-space:nowrap}
+.ilist .tabsm button{flex:1 0 auto;padding:6px 4px;font-size:12px;font-weight:600;color:var(--muted);border-radius:7px;white-space:nowrap}
 .ilist .tabsm button[aria-pressed=true]{background:var(--pri-s);color:var(--pri)}
 .ilist .tabsm .c{font-size:10.5px;background:var(--bad);color:#fff;border-radius:99px;padding:0 5px;margin-inline-start:3px}
 .convs{flex:1;overflow:auto}
@@ -403,7 +403,7 @@ tr.tot td{font-weight:700;background:var(--s1)}
 .ichat .ch{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .ichat .ch .tx{flex:1;overflow:hidden}
 .ichat .ch b{display:block;font-size:14.5px}
-.ichat .ch small{font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center}
+.ichat .ch small{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center}
 .iside{border-inline-start:1px solid var(--line);overflow:auto}
 .blank{display:grid;place-items:center;text-align:center;color:var(--faint);gap:6px;align-content:center}
 .blank b{color:var(--muted);font-size:15px}
@@ -519,3 +519,15 @@ body.en .fpanel:not(.open){transform:translateX(105%)}
 body.en .lp:not(.open){transform:translateX(calc(-100% - 40px))}
 .fpanel:not(.open),.lp:not(.open){visibility:hidden;transition:transform .2s,visibility 0s .2s}
 .fpanel.open,.lp.open{visibility:visible;transition:transform .2s}
+/* WhatsApp old chats */
+.whd{gap:10px}
+.whl{max-height:min(56vh,520px);overflow:auto;border:1px solid var(--line);border-radius:12px}
+.whr{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.whr:last-child{border-bottom:0}
+.whr:hover{background:var(--s1)}
+.whr.hd{position:sticky;top:0;background:var(--s1);z-index:1;font-size:12.5px;font-weight:700;color:var(--ink2)}
+.whr.done{cursor:default;opacity:.8}
+.whr .whm{min-width:0}
+.whr .whm small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.whr .av{flex:none}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:var(--sh1)}

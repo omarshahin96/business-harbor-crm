@@ -79,6 +79,7 @@ function live() {
   es.addEventListener('notif', (e) => { const n = JSON.parse(e.data); NOTIFS.unshift(n); renderTop(); toast(n.text); notifyBrowser('مرسى الأعمال CRM', n.text, n.lead_id); });
   es.addEventListener('msg', (e) => { const d = JSON.parse(e.data); if (openId !== d.lead && !(view === 'inbox' && IB.cur === d.lead)) toast(`رسالة من ${d.name}: ${d.text}`); notifyBrowser(d.name, d.text, d.lead); });
   es.addEventListener('wa', (e) => setWA(JSON.parse(e.data)));
+  es.addEventListener('wahist', (e) => { const d = JSON.parse(e.data); clearTimeout(live._wh); live._wh = setTimeout(() => { delete WAH[d.uid]; if (view === 'integrations') render(); }, 1500); });
   es.addEventListener('settings', () => refresh().catch(() => {}));
 }
 
