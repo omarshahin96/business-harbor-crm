@@ -1263,6 +1263,7 @@ const I18N_EN = {
 "وصلت إلى الحد الأقصى": "Limit reached"
 };
 const I18N_EXTRA = {
+  'انقطع الاتصال': 'Connection lost', 'إعادة المحاولة': 'Retry', 'تعذّر الاتصال بالربط الحالي. اضغط "ربط واتساب" وامسح الرمز من جديد': 'Could not reconnect the current link. Press "Connect WhatsApp" and scan the code again',
   'الرقم مخفي من واتساب': 'Number hidden by WhatsApp', 'رقم مخفي': 'Hidden number', 'مخفي من واتساب، اكتبه يدوياً': 'Hidden by WhatsApp, type it in',
   'العميل أخفى رقمه في واتساب. يظهر تلقائياً إذا أرسله واتساب لاحقاً، أو اطلبه منه واكتبه في خانة الرقم': 'The client hid their number on WhatsApp. It fills in automatically if WhatsApp shares it later; otherwise ask for it and type it in the number field',
   'بالإنجليزية': 'In English', 'الموقع الإلكتروني': 'Website',

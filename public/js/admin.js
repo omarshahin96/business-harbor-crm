@@ -115,11 +115,11 @@ B.settings = (v) => {
 function waBlock(u) {
   const w = WA.find((x) => x.uid === u.id) || { status: 'disconnected' };
   const me = u.id === ME.id;
-  const st = { open: `<span class="tag good">متصل${w.me ? ' · <bdi dir="ltr">+' + esc(w.me) + '</bdi>' : ''}</span>`, qr: '<span class="tag pri">امسح الرمز</span>', connecting: '<span class="tag">جارٍ الاتصال...</span>', reconnecting: '<span class="tag">جارٍ الاتصال...</span>', disconnected: '<span class="tag bad">غير متصل</span>' }[w.status] || esc(w.status);
+  const st = { open: `<span class="tag good">متصل${w.me ? ' · <bdi dir="ltr">+' + esc(w.me) + '</bdi>' : ''}</span>`, qr: '<span class="tag pri">امسح الرمز</span>', connecting: '<span class="tag">جارٍ الاتصال...</span>', reconnecting: '<span class="tag">جارٍ الاتصال...</span>', disconnected: '<span class="tag bad">غير متصل</span>', failed: '<span class="tag bad">انقطع الاتصال</span>' }[w.status] || esc(w.status);
   return `<div class="card"><div class="bd"><div class="ihead"><span class="lg" style="background:#16824b">${ico('wa')}</span><div class="grow"><h3>${me ? 'رقم الواتساب الخاص بي' : 'واتساب ' + esc(u.name)}</h3><p>${st}</p></div></div>${w.error ? `<p class="sm" style="color:var(--warn);margin-top:8px">${esc(w.error)}</p>` : ''}
 ${w.status === 'qr' && w.qr ? `<img class="qr" src="${esc(w.qr)}" alt="رمز QR لربط واتساب"><ol class="steps"><li>افتح واتساب على الهاتف</li><li>الإعدادات ← الأجهزة المرتبطة</li><li>اربط جهازاً، وامسح هذا الرمز</li></ol>` : ''}
 ${w.status === 'open' ? `<p class="sm muted" style="margin:10px 0">تظهر جميع رسائل العملاء على هذا الرقم في المحادثات وفي بطاقة كل عميل.</p>` : ''}
-<div class="row wrap" style="margin-top:10px">${w.status === 'open' ? `<button class="btn sm danger" data-wl="${u.id}">فصل الرقم</button>` : w.status === 'disconnected' ? `<button class="btn pri" data-wc="${u.id}">ربط واتساب</button>` : ''}${histBtn(u.id)}</div></div></div>`;
+<div class="row wrap" style="margin-top:10px">${w.status === 'open' ? `<button class="btn sm danger" data-wl="${u.id}">فصل الرقم</button>` : ['disconnected', 'failed'].includes(w.status) ? `<button class="btn pri" data-wc="${u.id}">ربط واتساب</button>` : ['connecting', 'reconnecting'].includes(w.status) ? `<button class="btn sm" data-wc="${u.id}">إعادة المحاولة</button>` : ''}${histBtn(u.id)}</div></div></div>`;
 }
 function histBtn(uid) {
   const h = WAH[uid];

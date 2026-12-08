@@ -400,7 +400,7 @@ app.get('/api/wa', wrap(async (req, res) => {
   res.json(wa.allStatus(ids));
 }));
 const waTarget = (req) => (req.user.role === 'admin' && req.body.uid ? +req.body.uid : req.user.id);
-app.post('/api/wa/connect', wrap(async (req, res) => res.json(await wa.start(waTarget(req)))));
+app.post('/api/wa/connect', wrap(async (req, res) => res.json(await wa.connect(waTarget(req)))));
 const waOwner = (req, v) => (req.user.role === 'admin' && v ? +v : req.user.id);
 app.get('/api/wa/history', wrap(async (req, res) => res.json(await wa.historyList(waOwner(req, req.query.uid)))));
 app.post('/api/wa/history/import', wrap(async (req, res) => {

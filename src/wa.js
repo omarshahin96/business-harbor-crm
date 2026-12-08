@@ -289,6 +289,17 @@ export async function historyHide(uid, jids, hidden = true) {
   await q('UPDATE wa_chats SET hidden=$3 WHERE uid=$1 AND jid = ANY($2)', [uid, jids, hidden]);
 }
 
+// the person pressed "connect": never wait on a stuck reconnect loop. If the saved link keeps failing, start over with a new QR.
+export async function connect(uid) {
+  const prev = sessions.get(uid);
+  if (prev?.sock && ['open', 'qr'].includes(prev.status)) return publicState(uid);
+  const stuck = (fails.get(uid) || 0) >= 2 || prev?.status === 'failed';
+  if (prev?.sock) { prev.status = 'disconnected'; try { prev.sock.end(); } catch { /* ignore */ } }
+  sessions.delete(uid); fails.delete(uid);
+  if (stuck) fs.rmSync(dirFor(uid), { recursive: true, force: true });
+  return start(uid);
+}
+
 export async function start(uid) {
   const prev = sessions.get(uid);
   if (prev?.sock && ['open', 'connecting', 'qr'].includes(prev.status)) return publicState(uid);
@@ -301,7 +312,7 @@ export async function start(uid) {
   try { kind = JSON.parse(fs.readFileSync(bf, 'utf8')).kind; } catch { if (state.creds?.registered || state.creds?.me) kind = 'Chrome'; }
   try { fs.writeFileSync(bf, JSON.stringify({ kind })); } catch { /* ignore */ }
   let version;
-  try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* use default */ }
+  try { ({ version } = await Promise.race([fetchLatestBaileysVersion(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000))])); } catch { /* use default */ }
   const sock = makeWASocket({
     auth: state, logger, version, browser: Browsers.macOS(kind),
     markOnlineOnConnect: false, syncFullHistory: true, shouldSyncHistoryMessage: () => true, generateHighQualityLinkPreview: false,
@@ -329,7 +340,7 @@ export async function start(uid) {
     }
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode;
-      if (sess.status === 'disconnected') return; // stopped on purpose
+      if (['disconnected', 'failed'].includes(sess.status)) return; // stopped on purpose
       if (code === DisconnectReason.loggedOut) {
         fs.rmSync(dir, { recursive: true, force: true });
         sess.status = 'disconnected'; sess.me = null; sess.error = 'فُصل الرقم من الهاتف';
@@ -340,6 +351,15 @@ export async function start(uid) {
       sess.status = 'connecting';
       pushState(uid);
       const n = (fails.get(uid) || 0) + 1; fails.set(uid, n);
+      if (n >= 6 && code !== DisconnectReason.restartRequired) {
+        sess.status = 'failed'; sess.qr = null;
+        sess.error = 'تعذّر الاتصال بالربط الحالي. اضغط "ربط واتساب" وامسح الرمز من جديد.';
+        try { sock.end(); } catch { /* ignore */ }
+        pushState(uid);
+        notify(uid, 'wa', 'انقطع اتصال واتساب ولم ينجح الاتصال التلقائي. افتح صفحة التكاملات واربط الرقم من جديد.');
+        console.log('wa', uid, 'gave up after', n, 'failures');
+        return;
+      }
       const wait = code === DisconnectReason.restartRequired ? 1000 : Math.min(120000, 3000 * 2 ** Math.min(n - 1, 6));
       setTimeout(() => { if (sessions.get(uid) === sess) { sess.status = 'reconnecting'; sessions.delete(uid); start(uid).catch(console.error); } }, wait);
     }
@@ -361,7 +381,8 @@ export async function start(uid) {
 
 export async function logout(uid) {
   const s = sessions.get(uid);
-  if (s) { s.status = 'disconnected'; try { await s.sock.logout(); } catch { try { s.sock.end(); } catch {} } }
+  if (s) { s.status = 'disconnected'; try { await Promise.race([s.sock?.logout(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000))]); } catch { try { s.sock?.end(); } catch {} } }
+  fails.delete(uid);
   fs.rmSync(dirFor(uid), { recursive: true, force: true });
   sessions.set(uid, { status: 'disconnected', me: null, sent: [] });
   pushState(uid);
