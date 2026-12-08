@@ -13,7 +13,8 @@ import { emit, emitLead } from './bus.js';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
 const logger = pino({ level: 'warn' });
-const sessions = new Map(); // uid -> {sock,status,qr,me,qrCount,sent:[]}
+const sessions = new Map();
+const fails = new Map(); // uid -> consecutive failed connects // uid -> {sock,status,qr,me,qrCount,sent:[]}
 
 const dirFor = (uid) => path.join(DATA_DIR, 'wa', String(uid));
 const publicState = (uid) => {
@@ -221,10 +222,15 @@ export async function start(uid) {
   const dir = dirFor(uid);
   fs.mkdirSync(dir, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(dir);
+  // a linked session must keep the device type it was linked with; new links use Desktop (fuller chat history)
+  const bf = path.join(dir, 'browser.json');
+  let kind = 'Desktop';
+  try { kind = JSON.parse(fs.readFileSync(bf, 'utf8')).kind; } catch { if (state.creds?.registered || state.creds?.me) kind = 'Chrome'; }
+  try { fs.writeFileSync(bf, JSON.stringify({ kind })); } catch { /* ignore */ }
   let version;
   try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* use default */ }
   const sock = makeWASocket({
-    auth: state, logger, version, browser: Browsers.macOS('Desktop'),
+    auth: state, logger, version, browser: Browsers.macOS(kind),
     markOnlineOnConnect: false, syncFullHistory: true, shouldSyncHistoryMessage: () => true, generateHighQualityLinkPreview: false,
   });
   const sess = { sock, status: 'connecting', qr: null, me: prev?.me || null, qrCount: 0, sent: prev?.sent || [] };
@@ -243,6 +249,7 @@ export async function start(uid) {
     }
     if (u.connection) console.log('wa', uid, u.connection, u.lastDisconnect?.error?.output?.statusCode || '');
     if (u.connection === 'open') {
+      fails.delete(uid);
       sess.status = 'open'; sess.qr = null; sess.error = null;
       sess.me = jidNormalizedUser(sock.user?.id || '').split('@')[0];
       pushState(uid);
@@ -259,7 +266,9 @@ export async function start(uid) {
       }
       sess.status = 'connecting';
       pushState(uid);
-      setTimeout(() => { if (sessions.get(uid) === sess) { sess.status = 'reconnecting'; sessions.delete(uid); start(uid).catch(console.error); } }, 3000);
+      const n = (fails.get(uid) || 0) + 1; fails.set(uid, n);
+      const wait = code === DisconnectReason.restartRequired ? 1000 : Math.min(120000, 3000 * 2 ** Math.min(n - 1, 6));
+      setTimeout(() => { if (sessions.get(uid) === sess) { sess.status = 'reconnecting'; sessions.delete(uid); start(uid).catch(console.error); } }, wait);
     }
   });
   sock.ev.on('messaging-history.set', (h) => ingestHistory(uid, h, sock).catch((e) => console.error('wa history', e)));
