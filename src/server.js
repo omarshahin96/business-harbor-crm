@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { q, one, all, migrate, getSettings, setSetting, log, normPhone, closedIds } from './db.js';
 import { addClient, emitLead, emit } from './bus.js';
-import { createLead, notify, resolveNotifs, leadSummarySQL } from './leads.js';
+import { createLead, notify, resolveNotifs, leadSummarySQL, changeStage, assignLead, findExisting } from './leads.js';
+import apiV1, { newKey } from './api.js';
+import * as hooks from './hooks.js';
 import * as wa from './wa.js';
 import * as fb from './fb.js';
 
@@ -13,7 +15,8 @@ const app = express();
 const SECRET = process.env.SESSION_SECRET || 'dev-secret-change-me';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1mb', verify: (req, res, buf) => { if (req.url.startsWith('/webhooks/')) req.rawBody = buf; } }));
+app.use('/api/v1', apiV1);
 
 // ---------- auth ----------
 const sign = (v) => crypto.createHmac('sha256', SECRET).update(v).digest('base64url');
@@ -28,6 +31,7 @@ function readToken(t) {
 }
 const cookie = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((x) => x[0]));
 const pubUser = (u) => u && { id: u.id, name: u.name, email: u.email, role: u.role, active: u.active, in_pool: u.in_pool, weight: u.weight, lang: u.lang };
+const baseUrl = (req) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
 
 async function auth(req, res, next) {
   const uid = readToken(cookie(req).sid);
@@ -56,7 +60,7 @@ async function getLead(req) {
   if (!l || !canSee(req.user, l)) throw Object.assign(new Error('الليد مش موجود'), { status: 404 });
   return l;
 }
-const publicSettings = (s) => ({ ...s, fb: { ...s.fb, token: s.fb?.token ? '••••' : '' } });
+const publicSettings = (s) => ({ ...s, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } });
 
 // ---------- bootstrap / live ----------
 app.get('/api/bootstrap', wrap(async (req, res) => {
@@ -65,7 +69,7 @@ app.get('/api/bootstrap', wrap(async (req, res) => {
   const where = req.user.role === 'admin' ? '' : 'WHERE l.agent_id=$1';
   const leads = await all(`${leadSummarySQL} ${where} ORDER BY COALESCE(l.last_msg_at,l.created_at) DESC LIMIT 5000`, req.user.role === 'admin' ? [] : [req.user.id]);
   const notifs = await all('SELECT * FROM notifs WHERE to_user=$1 ORDER BY id DESC LIMIT 50', [req.user.id]);
-  res.json({ me: pubUser(req.user), users: users.map(pubUser), settings: publicSettings(s), leads, notifs });
+  res.json({ me: { ...pubUser(req.user), prefs: req.user.prefs || {} }, users: users.map(pubUser), settings: publicSettings(s), leads, notifs, base: baseUrl(req) });
 }));
 app.get('/api/events', (req, res) => addClient(res, { id: req.user.id, role: req.user.role }));
 
@@ -78,7 +82,7 @@ app.get('/api/leads/:id', wrap(async (req, res) => {
   const l = await getLead(req);
   if (l.unread && l.agent_id === req.user.id) { await q('UPDATE leads SET unread=0 WHERE id=$1', [l.id]); l.unread = 0; emitLead(l); }
   const [messages, tasks, activity] = await Promise.all([
-    all('SELECT id,dir,body,by_user,created_at FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
+    all('SELECT id,dir,body,by_user,created_at,pinned,edited_at FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
     all('SELECT * FROM tasks WHERE lead_id=$1 ORDER BY done, due_at', [l.id]),
     all('SELECT * FROM activity WHERE lead_id=$1 ORDER BY id DESC LIMIT 200', [l.id]),
   ]);
@@ -88,7 +92,11 @@ app.post('/api/leads', wrap(async (req, res) => {
   const b = req.body;
   if (!b.phone && !b.name) return res.status(400).json({ error: 'اكتب الاسم أو الرقم' });
   const agentId = req.user.role === 'admin' ? (b.agent_id ? +b.agent_id : null) : req.user.id;
-  const l = await createLead({ name: b.name, phone: b.phone, email: b.email, src: 'manual', cf: b.cf || {}, agentId }, { by: req.user.id, distribute: !agentId });
+  if (!b.force) {
+    const ex = await findExisting(b.phone, b.email);
+    if (ex) return res.status(409).json({ error: `العميل ده موجود بالفعل (${ex.lead.name})`, existing: { id: ex.lead.id, name: ex.lead.name, agent_id: ex.lead.agent_id, on: ex.on } });
+  }
+  const l = await createLead({ name: b.name, phone: b.phone, email: b.email, src: 'manual', cf: b.cf || {}, agentId, tags: b.tags, value: b.value, stage: b.stage, note: b.note }, { by: req.user.id, distribute: !agentId, dedupe: false });
   res.json(l);
 }));
 app.patch('/api/leads/:id', wrap(async (req, res) => {
@@ -96,52 +104,49 @@ app.patch('/api/leads/:id', wrap(async (req, res) => {
   const s = await getSettings();
   const b = req.body, sets = [], vals = [l.id], logs = [];
   const set = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
-  if (b.stage && b.stage !== l.stage) {
-    const st = s.stages.find((x) => x.id === b.stage);
-    if (!st) return res.status(400).json({ error: 'مرحلة مش موجودة' });
-    const reasons = st.k === 'lost' ? s.lostReasons : st.k === 'junk' ? s.junkReasons : null;
-    if (reasons && !b.close_reason) return res.status(400).json({ error: 'اختار سبب الإغلاق' });
-    set('stage', b.stage);
-    set('reached', JSON.stringify({ [b.stage]: new Date().toISOString(), ...(l.reached || {}) }));
-    set('close_reason', reasons ? String(b.close_reason) : null);
-    set('closed_at', st.k && st.k !== 'open' ? new Date() : null);
-    logs.push(`المرحلة: ${st.n}${reasons ? ' · السبب: ' + b.close_reason : ''}`);
-    if (st.k && st.k !== 'open') await resolveNotifs(l.id, ['sla', 'lead', 'task', 'escalate']);
-  }
+  if (b.stage && b.stage !== l.stage) await changeStage(l, b.stage, b.close_reason, req.user.id);
   if (b.attempt) {
     set('attempts', (l.attempts || 0) + 1);
     set('last_attempt_at', new Date());
     set('escalated', false);
     logs.push(`محاولة تواصل رقم ${(l.attempts || 0) + 1}`);
-    if (l.stage === 'new' && !b.stage && !l.last_in_at) { set('stage', 'noans'); set('reached', JSON.stringify({ noans: new Date().toISOString(), ...(l.reached || {}) })); }
   }
-  if (b.agent_id !== undefined && +b.agent_id !== l.agent_id) {
-    if (req.user.role !== 'admin' && +b.agent_id !== req.user.id) {
-      // agents may hand a lead over to a colleague
-    }
-    const a = await one('SELECT * FROM users WHERE id=$1', [b.agent_id]);
-    if (!a) return res.status(400).json({ error: 'بياع مش موجود' });
-    set('agent_id', a.id);
-    if (!b.attempt) { set('escalated', false); await resolveNotifs(l.id, ['escalate']); }
-    if (l.agent_id && !l.first_agent) set('first_agent', l.agent_id);
-    logs.push(`اتحول لـ ${a.name} (بواسطة ${req.user.name})`);
-    await notify(a.id, 'lead', `${req.user.name} حوّل لك الليد ${l.name}`, l.id, req.user.id);
-  }
+  if (b.agent_id !== undefined && b.agent_id !== null && +b.agent_id !== l.agent_id) await assignLead(l, +b.agent_id, req.user);
   if (b.value !== undefined) set('value', Number(b.value) || 0);
   if (b.tags) set('tags', b.tags.map(String));
   if (b.notes !== undefined) set('notes', String(b.notes));
   if (b.name) set('name', String(b.name));
   if (b.phone !== undefined) set('phone', normPhone(b.phone));
+  if (b.email !== undefined) set('email', String(b.email || '').trim() || null);
   if (b.cf) {
     const cf = { ...l.cf, ...b.cf };
     set('cf', JSON.stringify(cf));
     for (const [k, v] of Object.entries(b.cf)) { const f = s.fields.find((x) => x.id === k); if (f && String(l.cf[k] ?? '') !== String(v)) logs.push(`${f.n}: ${v || '—'}`); }
   }
-  if (sets.length) await q(`UPDATE leads SET ${sets.join(',')} WHERE id=$1`, vals);
+  if (sets.length) { await q(`UPDATE leads SET ${sets.join(',')}, updated_at=now() WHERE id=$1`, vals); hooks.fire('lead.updated', { lead_id: l.id }); }
   for (const t of logs) await log(l.id, t, req.user.id);
   const nl = await one('SELECT * FROM leads WHERE id=$1', [l.id]);
   emitLead(l); emitLead(nl);
   res.json({ ok: true });
+}));
+app.post('/api/leads/bulk', wrap(async (req, res) => {
+  const ids = (req.body.ids || []).map(Number).slice(0, 2000);
+  const { action, value, reason } = req.body;
+  const leads = (await all('SELECT * FROM leads WHERE id = ANY($1)', [ids])).filter((l) => canSee(req.user, l));
+  if (action === 'delete' && req.user.role !== 'admin') return res.status(403).json({ error: 'للمدير بس' });
+  if (action === 'assign' && req.user.role !== 'admin') return res.status(403).json({ error: 'للمدير بس' });
+  let n = 0;
+  for (const l of leads) {
+    if (action === 'stage') { if (await changeStage(l, value, reason, req.user.id)) n++; }
+    else if (action === 'assign') { if (await assignLead(l, +value, req.user)) n++; }
+    else if (action === 'tag' || action === 'untag') {
+      const t = action === 'tag' ? [...new Set([...(l.tags || []), value])] : (l.tags || []).filter((x) => x !== value);
+      await q('UPDATE leads SET tags=$2, updated_at=now() WHERE id=$1', [l.id, t]); n++;
+    } else if (action === 'delete') { await q('DELETE FROM leads WHERE id=$1', [l.id]); n++; }
+    else return res.status(400).json({ error: 'إجراء مش معروف' });
+  }
+  emit('lead', { id: 0 }, () => true);
+  res.json({ ok: true, n });
 }));
 app.post('/api/leads/bulk-assign', admin, wrap(async (req, res) => {
   const a = await one('SELECT * FROM users WHERE id=$1', [req.body.agent_id]);
@@ -160,6 +165,28 @@ app.delete('/api/leads/:id', admin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- notes ----------
+app.patch('/api/messages/:id', wrap(async (req, res) => {
+  const m = await one('SELECT m.*, l.agent_id FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.id=$1', [req.params.id]);
+  if (!m || m.dir !== 'nt' || !canSee(req.user, m)) return res.status(404).json({ error: 'مش موجودة' });
+  if (req.body.body !== undefined) {
+    if (m.by_user !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'تقدر تعدل ملاحظاتك بس' });
+    const body = String(req.body.body).trim(); if (!body) return res.status(400).json({ error: 'الملاحظة فاضية' });
+    await q('UPDATE messages SET body=$2, edited_at=now() WHERE id=$1', [m.id, body]);
+  }
+  if (req.body.pinned !== undefined) await q('UPDATE messages SET pinned=$2 WHERE id=$1', [m.id, !!req.body.pinned]);
+  emitLead({ id: m.lead_id, agent_id: m.agent_id });
+  res.json({ ok: true });
+}));
+app.delete('/api/messages/:id', wrap(async (req, res) => {
+  const m = await one('SELECT m.*, l.agent_id FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.id=$1', [req.params.id]);
+  if (!m || m.dir !== 'nt' || !canSee(req.user, m)) return res.status(404).json({ error: 'مش موجودة' });
+  if (m.by_user !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'تقدر تمسح ملاحظاتك بس' });
+  await q('DELETE FROM messages WHERE id=$1', [m.id]);
+  emitLead({ id: m.lead_id, agent_id: m.agent_id });
+  res.json({ ok: true });
+}));
+
 // ---------- messages ----------
 app.post('/api/leads/:id/messages', wrap(async (req, res) => {
   const l = await getLead(req);
@@ -170,7 +197,7 @@ app.post('/api/leads/:id/messages', wrap(async (req, res) => {
     const users = await all('SELECT id,name FROM users WHERE active AND id<>$1', [req.user.id]);
     const mentioned = users.filter((u) => body.includes('@' + u.name));
     for (const u of mentioned) await notify(u.id, 'mention', `${req.user.name} عمل لك منشن في ${l.name}: ${body.slice(0, 140)}`, l.id, req.user.id);
-    await log(l.id, `ملاحظة داخلية من ${req.user.name}${mentioned.length ? ' مع منشن لـ ' + mentioned.map((u) => u.name).join(' و ') : ''}`, req.user.id);
+    hooks.fire('note.created', { lead_id: l.id, text: body, by: req.user.name });
     emitLead(l);
     return res.json({ ok: true, mentioned: mentioned.map((u) => u.name) });
   }
@@ -217,10 +244,11 @@ app.post('/api/leads/:id/call', wrap(async (req, res) => {
 }));
 
 // ---------- tasks ----------
+const TT = ['call', 'whatsapp', 'meeting', 'followup', 'docs', 'other'], TP = ['high', 'normal', 'low'];
 app.get('/api/tasks', wrap(async (req, res) => {
   const where = req.user.role === 'admin' ? '' : 'AND (l.agent_id=$1 OR t.assignee=$1)';
-  res.json(await all(`SELECT t.*, l.name AS lead_name FROM tasks t JOIN leads l ON l.id=t.lead_id
-    WHERE (NOT t.done OR t.created_at > now() - interval '14 days') ${where} ORDER BY t.due_at LIMIT 2000`, req.user.role === 'admin' ? [] : [req.user.id]));
+  res.json(await all(`SELECT t.*, l.name AS lead_name, l.stage AS lead_stage FROM tasks t JOIN leads l ON l.id=t.lead_id
+    WHERE (NOT t.done OR t.created_at > now() - interval '30 days') ${where} ORDER BY t.due_at LIMIT 2000`, req.user.role === 'admin' ? [] : [req.user.id]));
 }));
 app.post('/api/leads/:id/tasks', wrap(async (req, res) => {
   const l = await getLead(req);
@@ -228,7 +256,9 @@ app.post('/api/leads/:id/tasks', wrap(async (req, res) => {
   const due = new Date(req.body.due);
   if (!text || isNaN(due)) return res.status(400).json({ error: 'اكتب المتابعة وميعادها' });
   const assignee = +req.body.assignee || l.agent_id || req.user.id;
-  const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id', [l.id, text, due, assignee, req.user.id]);
+  const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by,type,priority,descr) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+    [l.id, text, due, assignee, req.user.id, TT.includes(req.body.type) ? req.body.type : 'followup', TP.includes(req.body.priority) ? req.body.priority : 'normal', String(req.body.descr || '')]);
+  hooks.fire('task.created', { lead_id: l.id, task: { id: t.id, text, due } });
   const a = await one('SELECT name FROM users WHERE id=$1', [assignee]);
   await log(l.id, `متابعة جديدة لـ ${a?.name}: ${text}`, req.user.id);
   if (assignee !== req.user.id) await notify(assignee, 'task', `${req.user.name} عمل لك متابعة: ${text} (${l.name})`, l.id, req.user.id, t.id);
@@ -239,11 +269,20 @@ app.patch('/api/tasks/:id', wrap(async (req, res) => {
   const t = await one('SELECT t.*, l.agent_id FROM tasks t JOIN leads l ON l.id=t.lead_id WHERE t.id=$1', [req.params.id]);
   if (!t || !(req.user.role === 'admin' || t.agent_id === req.user.id || t.assignee === req.user.id)) return res.status(404).json({ error: 'مش موجودة' });
   if (req.body.done !== undefined) {
-    await q('UPDATE tasks SET done=$2 WHERE id=$1', [t.id, !!req.body.done]);
+    await q('UPDATE tasks SET done=$2, done_at=$3 WHERE id=$1', [t.id, !!req.body.done, req.body.done ? new Date() : null]);
+    if (req.body.done) hooks.fire('task.done', { lead_id: t.lead_id, task: { id: t.id, text: t.text } });
     await log(t.lead_id, (req.body.done ? 'تم إنجاز المتابعة: ' : 'إعادة فتح المتابعة: ') + t.text, req.user.id);
     if (req.body.done) await resolveNotifs(t.lead_id, ['task'], [t.id]);
   }
   if (req.body.due) await q('UPDATE tasks SET due_at=$2, reminded=false WHERE id=$1', [t.id, new Date(req.body.due)]);
+  if (req.body.text) await q('UPDATE tasks SET text=$2 WHERE id=$1', [t.id, String(req.body.text).trim()]);
+  if (req.body.descr !== undefined) await q('UPDATE tasks SET descr=$2 WHERE id=$1', [t.id, String(req.body.descr)]);
+  if (TT.includes(req.body.type)) await q('UPDATE tasks SET type=$2 WHERE id=$1', [t.id, req.body.type]);
+  if (TP.includes(req.body.priority)) await q('UPDATE tasks SET priority=$2 WHERE id=$1', [t.id, req.body.priority]);
+  if (req.body.assignee && +req.body.assignee !== t.assignee) {
+    await q('UPDATE tasks SET assignee=$2 WHERE id=$1', [t.id, +req.body.assignee]);
+    await notify(+req.body.assignee, 'task', `${req.user.name} حوّل لك تاسك: ${t.text}`, t.lead_id, req.user.id, t.id);
+  }
   emitLead({ id: t.lead_id, agent_id: t.agent_id });
   res.json({ ok: true });
 }));
@@ -263,9 +302,41 @@ app.post('/api/notifs/read', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.put('/api/me/prefs', wrap(async (req, res) => {
+  const prefs = { ...(req.user.prefs || {}), ...(req.body || {}) };
+  if (JSON.stringify(prefs).length > 50000) return res.status(400).json({ error: 'كبير قوي' });
+  await q('UPDATE users SET prefs=$2 WHERE id=$1', [req.user.id, JSON.stringify(prefs)]);
+  res.json(prefs);
+}));
+
+// ---------- API keys & webhooks (admin) ----------
+app.get('/api/keys', admin, wrap(async (req, res) => res.json(await all('SELECT id,name,prefix,created_at,last_used_at,revoked FROM api_keys ORDER BY id DESC'))));
+app.post('/api/keys', admin, wrap(async (req, res) => {
+  const name = String(req.body.name || '').trim() || 'مفتاح';
+  const k = newKey();
+  await q('INSERT INTO api_keys(name,prefix,hash,created_by) VALUES($1,$2,$3,$4)', [name, k.prefix, k.hash, req.user.id]);
+  res.json({ key: k.key, prefix: k.prefix, name });
+}));
+app.delete('/api/keys/:id', admin, wrap(async (req, res) => { await q('UPDATE api_keys SET revoked=true WHERE id=$1', [req.params.id]); res.json({ ok: true }); }));
+app.get('/api/hooks', admin, wrap(async (req, res) => res.json({ hooks: await all('SELECT * FROM webhooks ORDER BY id'), events: hooks.EVENTS })));
+app.post('/api/hooks', admin, wrap(async (req, res) => {
+  const url = String(req.body.url || '').trim();
+  if (!/^https:\/\//.test(url)) return res.status(400).json({ error: 'اللينك لازم يبدأ بـ https://' });
+  const ev = (req.body.events || []).filter((e) => hooks.EVENTS[e]);
+  if (!ev.length) return res.status(400).json({ error: 'اختار حدث واحد على الأقل' });
+  res.json(await one('INSERT INTO webhooks(url,events,secret) VALUES($1,$2,$3) RETURNING *', [url, ev, crypto.randomBytes(18).toString('hex')]));
+}));
+app.patch('/api/hooks/:id', admin, wrap(async (req, res) => {
+  if (req.body.active !== undefined) await q('UPDATE webhooks SET active=$2 WHERE id=$1', [req.params.id, !!req.body.active]);
+  if (req.body.events) await q('UPDATE webhooks SET events=$2 WHERE id=$1', [req.params.id, req.body.events.filter((e) => hooks.EVENTS[e])]);
+  res.json({ ok: true });
+}));
+app.delete('/api/hooks/:id', admin, wrap(async (req, res) => { await q('DELETE FROM webhooks WHERE id=$1', [req.params.id]); res.json({ ok: true }); }));
+app.post('/api/hooks/:id/test', admin, wrap(async (req, res) => res.json({ status: await hooks.test(req.params.id) })));
+
 // ---------- settings & users (admin) ----------
 app.put('/api/settings', admin, wrap(async (req, res) => {
-  const allowed = ['stages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate', 'lostReasons', 'junkReasons'];
+  const allowed = ['stages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate', 'lostReasons', 'junkReasons', 'dedupe', 'views'];
   for (const k of allowed) if (req.body[k] !== undefined) await setSetting(k, req.body[k]);
   emit('settings', {}, () => true);
   res.json(publicSettings(await getSettings()));
@@ -330,12 +401,71 @@ app.get('/api/fb/forms', admin, wrap(async (req, res) => {
   res.json(await fb.testConnection(s.fb.pageId, s.fb.token));
 }));
 
+// "Continue with Facebook": OAuth -> list pages -> pick one. Pages + tokens wait in memory for 15 minutes.
+const fbPending = new Map();
+app.get('/api/fb/oauth/start', admin, (req, res) => {
+  if (!fb.oauthReady()) return res.status(400).send('FB_APP_ID / FB_APP_SECRET مش متسجلين في Railway');
+  const state = crypto.randomBytes(16).toString('hex');
+  fbPending.set('state:' + state, { uid: req.user.id, at: Date.now() });
+  res.redirect(fb.loginUrl(baseUrl(req) + '/api/fb/oauth/callback', state));
+});
+app.get('/api/fb/oauth/callback', admin, wrap(async (req, res) => {
+  const st = fbPending.get('state:' + req.query.state);
+  fbPending.delete('state:' + req.query.state);
+  if (!st || st.uid !== req.user.id || Date.now() - st.at > 15 * 60000) return res.redirect('/#integrations?fb=expired');
+  if (req.query.error || !req.query.code) return res.redirect('/#integrations?fb=cancel');
+  try {
+    const r = await fb.exchangeCode(String(req.query.code), baseUrl(req) + '/api/fb/oauth/callback');
+    fbPending.set('pages:' + req.user.id, { ...r, at: Date.now() });
+    res.redirect('/#integrations?fb=pick');
+  } catch (e) { res.redirect('/#integrations?fb=error&m=' + encodeURIComponent(e.message.slice(0, 200))); }
+}));
+app.get('/api/fb/pages', admin, (req, res) => {
+  const p = fbPending.get('pages:' + req.user.id);
+  if (!p || Date.now() - p.at > 15 * 60000) return res.json({ pages: [] });
+  res.json({ user: p.user, pages: p.pages.map(({ token, ...x }) => x) });
+});
+app.post('/api/fb/pick', admin, wrap(async (req, res) => {
+  const p = fbPending.get('pages:' + req.user.id);
+  const page = p?.pages.find((x) => x.id === String(req.body.pageId));
+  if (!page) return res.status(400).json({ error: 'سجّل دخول فيسبوك تاني' });
+  const s = await getSettings();
+  const since = req.body.backfillDays ? Math.floor(Date.now() / 1000) - (+req.body.backfillDays) * 86400 : Math.floor(Date.now() / 1000) - 3600;
+  await setSetting('fb', { ...s.fb, pageId: page.id, token: page.token, enabled: true, pageName: page.name, pagePic: page.pic, connectedBy: p.user?.name, connectedAt: new Date().toISOString(), since, lastError: null, via: 'oauth' });
+  const sub = await fb.subscribe(page.id, page.token, baseUrl(req) + '/webhooks/fb');
+  await setSetting('fb', { ...(await getSettings()).fb, subscribed: sub });
+  fbPending.delete('pages:' + req.user.id);
+  fb.poll().catch(console.error);
+  const forms = await fb.listForms().catch(() => ({ forms: [] }));
+  res.json({ ok: true, sub, forms: forms.forms });
+}));
+app.post('/api/fb/resubscribe', admin, wrap(async (req, res) => {
+  const s = await getSettings();
+  if (!s.fb.token) return res.status(400).json({ error: 'مفيش صفحة متربطة' });
+  const sub = await fb.subscribe(s.fb.pageId, s.fb.token, baseUrl(req) + '/webhooks/fb');
+  await setSetting('fb', { ...s.fb, subscribed: sub });
+  res.json(sub);
+}));
+app.get('/api/fb/forms2', admin, wrap(async (req, res) => res.json(await fb.listForms())));
+app.put('/api/fb/forms/:id/map', admin, wrap(async (req, res) => {
+  const s = await getSettings();
+  const forms = { ...(s.fbForms || {}) };
+  if (!forms[req.params.id]) return res.status(404).json({ error: 'الفورم مش موجود' });
+  forms[req.params.id] = { ...forms[req.params.id], map: { ...(forms[req.params.id].map || {}), ...(req.body.map || {}) } };
+  await setSetting('fbForms', forms);
+  res.json({ ok: true });
+}));
+
 // Meta webhook (optional; polling works without it)
 app.get('/webhooks/fb', (req, res) => {
-  if (req.query['hub.verify_token'] && req.query['hub.verify_token'] === process.env.FB_VERIFY_TOKEN) return res.send(req.query['hub.challenge']);
+  if (req.query['hub.verify_token'] && req.query['hub.verify_token'] === fb.verifyToken()) return res.send(req.query['hub.challenge']);
   res.sendStatus(403);
 });
-app.post('/webhooks/fb', (req, res) => { res.sendStatus(200); fb.handleWebhook(req.body).catch(console.error); });
+app.post('/webhooks/fb', (req, res) => {
+  if (!fb.checkSignature(req.rawBody, req.get('x-hub-signature-256'))) return res.sendStatus(401);
+  res.sendStatus(200);
+  fb.handleWebhook(req.body).catch(console.error);
+});
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: 0 }));

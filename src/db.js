@@ -34,6 +34,8 @@ export const DEFAULT_SETTINGS = {
     { id: 'city', n: 'المدينة', t: 'text', card: true, q: 'city' },
   ],
   waAutoCreate: true,
+  dedupe: 'merge',
+  fbForms: {},
   fb: { pageId: '', token: '', enabled: false, since: 0, lastPoll: null, lastError: null, pageName: '' },
 };
 
@@ -78,7 +80,27 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS escalated boolean NOT NULL DEFAULT false;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_call_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS answers jsonb NOT NULL DEFAULT '{}';
-    ALTER TABLE notifs ADD COLUMN IF NOT EXISTS ref int;`);
+    ALTER TABLE notifs ADD COLUMN IF NOT EXISTS ref int;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS won_at timestamptz;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS lost_at timestamptz;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS prefs jsonb NOT NULL DEFAULT '{}';
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'followup';
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS priority text NOT NULL DEFAULT 'normal';
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS descr text NOT NULL DEFAULT '';
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS done_at timestamptz;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_at timestamptz;
+    CREATE INDEX IF NOT EXISTS leads_email ON leads(lower(email));
+    CREATE TABLE IF NOT EXISTS api_keys(
+      id serial PRIMARY KEY, name text NOT NULL, prefix text NOT NULL, hash text NOT NULL UNIQUE,
+      created_by int, created_at timestamptz DEFAULT now(), last_used_at timestamptz, revoked boolean NOT NULL DEFAULT false);
+    CREATE TABLE IF NOT EXISTS webhooks(
+      id serial PRIMARY KEY, url text NOT NULL, events text[] NOT NULL DEFAULT '{}', secret text NOT NULL, active boolean NOT NULL DEFAULT true,
+      last_status text, last_at timestamptz, created_at timestamptz DEFAULT now());`);
+  // won/lost dates: first time the lead reached a won/lost stage
+  await q(`UPDATE leads SET won_at = closed_at WHERE won_at IS NULL AND closed_at IS NOT NULL AND stage IN ('won')`);
+  await q(`UPDATE leads SET lost_at = closed_at WHERE lost_at IS NULL AND closed_at IS NOT NULL AND stage IN ('lost')`);
   // older Facebook leads: rebuild the form answers from the form-data message
   const old = await all(`SELECT l.id, m.body FROM leads l JOIN messages m ON m.lead_id=l.id AND m.dir='sys' AND m.body LIKE 'بيانات فورم فيسبوك%'
     WHERE l.answers = '{}'::jsonb`);
@@ -136,7 +158,7 @@ export async function findLeadByPhone(phone) {
   const d = normPhone(phone);
   if (d.length < 7) return null;
   return one(
-    `SELECT * FROM leads WHERE phone=$1 OR (length(phone)>=9 AND right(phone,9)=right($1,9)) ORDER BY created_at DESC LIMIT 1`,
+    `SELECT * FROM leads WHERE phone=$1 OR (length(phone)>=10 AND length($1)>=10 AND right(phone,10)=right($1,10)) OR (length(phone)>=9 AND right(phone,9)=right($1,9) AND (length(phone)<=10 OR length($1)<=10)) ORDER BY created_at DESC LIMIT 1`,
     [d]
   );
 }

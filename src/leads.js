@@ -1,6 +1,7 @@
 // Lead creation, distribution and notifications shared by WhatsApp, Facebook and manual entry.
 import { q, one, all, getSettings, setSetting, log, normPhone, closedIds } from './db.js';
 import { emitLead, emitUser } from './bus.js';
+import { fire } from './hooks.js';
 
 function fieldValue(lead, f) {
   if (f.startsWith('cf:')) return String((lead.cf || {})[f.slice(3)] ?? '');
@@ -64,9 +65,48 @@ export async function resolveNotifs(leadId, kinds, refs = null) {
   for (const [u, ids] of Object.entries(by)) emitUser(+u, 'notifs-read', { ids });
 }
 
-// data: {name, phone, email, src, campaign, adset, ad, form, fb_lead_id, cf, firstMessage, agentId}
-export async function createLead(data, { by = null, distribute = true } = {}) {
+export async function findExisting(phone, email) {
+  const d = normPhone(phone);
+  if (d.length >= 7) {
+    const l = await one(`SELECT * FROM leads WHERE phone=$1 OR (length(phone)>=10 AND length($1)>=10 AND right(phone,10)=right($1,10)) OR (length(phone)>=9 AND right(phone,9)=right($1,9) AND (length(phone)<=10 OR length($1)<=10)) ORDER BY created_at DESC LIMIT 1`, [d]);
+    if (l) return { lead: l, on: 'الرقم' };
+  }
+  if (email && String(email).includes('@')) {
+    const l = await one('SELECT * FROM leads WHERE lower(email)=lower($1) ORDER BY created_at DESC LIMIT 1', [String(email).trim()]);
+    if (l) return { lead: l, on: 'الإيميل' };
+  }
+  return null;
+}
+
+// Same person again (new form, API call): don't make a second card. Add the new request to the existing lead's history,
+// fill what was empty, and tell whoever owns it.
+async function mergeInto(l, data, on, by) {
+  const srcName = { fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[data.src] || data.src;
+  const fill = {};
+  for (const k of ['email', 'campaign', 'adset', 'ad', 'form']) if (!l[k] && data[k]) fill[k] = data[k];
+  const cf = { ...(data.cf || {}), ...(l.cf || {}) };
+  const answers = { ...(l.answers || {}), ...(data.answers || {}) };
+  const sets = Object.keys(fill).map((k, i) => `${k}=$${i + 4}`);
+  await q(`UPDATE leads SET cf=$2, answers=$3, updated_at=now() ${sets.length ? ',' + sets.join(',') : ''} WHERE id=$1`,
+    [l.id, JSON.stringify(cf), JSON.stringify(answers), ...Object.values(fill)]);
+  const what = [data.form && `فورم: ${data.form}`, data.campaign && `حملة: ${data.campaign}`].filter(Boolean).join(' · ');
+  await log(l.id, `نفس العميل دخل تاني من ${srcName}${what ? ' (' + what + ')' : ''}. اتضاف هنا بدل كارت مكرر (تطابق ${on}).`, by);
+  if (data.firstMessage) await q('INSERT INTO messages(lead_id,dir,body) VALUES($1,$2,$3)', [l.id, 'sys', data.firstMessage]);
+  if (data.note) await q('INSERT INTO messages(lead_id,dir,body,by_user) VALUES($1,$2,$3,$4)', [l.id, 'nt', String(data.note), by]);
+  if (l.agent_id) await notify(l.agent_id, 'lead', `${l.name} رجع تاني من ${srcName}${what ? ' · ' + what : ''}`, l.id);
+  const row = await one('SELECT * FROM leads WHERE id=$1', [l.id]);
+  emitLead(row);
+  fire('lead.updated', { lead_id: l.id, reason: 'duplicate_merged' });
+  return { ...row, merged: true };
+}
+
+// data: {name, phone, email, src, campaign, adset, ad, form, fb_lead_id, cf, firstMessage, agentId, note}
+export async function createLead(data, { by = null, distribute = true, dedupe = true } = {}) {
   const s = await getSettings();
+  if (dedupe && s.dedupe !== 'off') {
+    const ex = await findExisting(data.phone, data.email);
+    if (ex) return mergeInto(ex.lead, data, ex.on, by);
+  }
   const lead = {
     name: data.name || data.phone || 'بدون اسم',
     phone: normPhone(data.phone),
@@ -91,14 +131,15 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
     }
   }
   const row = await one(
-    `INSERT INTO leads(name,phone,email,src,campaign,adset,ad,form,fb_lead_id,cf,agent_id,first_agent,created_at,answers)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,COALESCE($12,now()),$13)
+    `INSERT INTO leads(name,phone,email,src,campaign,adset,ad,form,fb_lead_id,cf,agent_id,first_agent,created_at,answers,tags,value,stage)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,COALESCE($12,now()),$13,$14,$15,$16)
      ON CONFLICT (fb_lead_id) DO NOTHING RETURNING *`,
     [lead.name, lead.phone, lead.email, lead.src, lead.campaign, lead.adset, lead.ad, lead.form,
-      data.fb_lead_id || null, JSON.stringify(lead.cf), agentId, data.createdAt || null, JSON.stringify(lead.answers)]
+      data.fb_lead_id || null, JSON.stringify(lead.cf), agentId, data.createdAt || null, JSON.stringify(lead.answers),
+      (data.tags || []).map(String), Number(data.value) || 0, s.stages.some((x) => x.id === data.stage && (x.k || 'open') === 'open') ? data.stage : 'new']
   );
   if (!row) return null; // duplicate fb lead
-  const srcName = { fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي' }[row.src] || row.src;
+  const srcName = { fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي', api: 'API' }[row.src] || row.src;
   await log(row.id, `تم إنشاء الليد من ${srcName}`, by);
   if (agentId) {
     const a = await one('SELECT name FROM users WHERE id=$1', [agentId]);
@@ -114,13 +155,51 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
       [row.id, String(s.sla || 15), agentId]
     );
   }
+  if (data.note) await q('INSERT INTO messages(lead_id,dir,body,by_user) VALUES($1,$2,$3,$4)', [row.id, 'nt', String(data.note), by]);
   emitLead(row);
+  fire('lead.created', { lead_id: row.id });
   return row;
 }
 
 export const leadSummarySQL = `
   SELECT l.id,l.name,l.phone,l.email,l.src,l.campaign,l.adset,l.ad,l.form,l.stage,l.agent_id,l.value::float AS value,l.tags,l.cf,
-    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.last_call_at,l.answers,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
+    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.last_call_at,l.answers,l.won_at,l.lost_at,l.notes,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
     (SELECT json_build_object('id',t.id,'text',t.text,'due',t.due_at,'assignee',t.assignee) FROM tasks t
       WHERE t.lead_id=l.id AND NOT t.done ORDER BY t.due_at LIMIT 1) AS next_task
   FROM leads l`;
+
+const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+
+// One place for stage moves (UI, API, bulk): reason rules, first-time won/lost dates, alerts cleanup, webhooks.
+export async function changeStage(l, stageId, reason = null, by = null) {
+  if (!stageId || stageId === l.stage) return false;
+  const s = await getSettings();
+  const st = s.stages.find((x) => x.id === stageId);
+  if (!st) throw bad('مرحلة مش موجودة');
+  const k = st.k || 'open';
+  const reasons = k === 'lost' ? s.lostReasons : k === 'junk' ? s.junkReasons : null;
+  if (reasons && !reason) throw bad('اختار سبب الإغلاق');
+  const now = new Date();
+  await q(`UPDATE leads SET stage=$2, reached=$3, close_reason=$4, closed_at=$5,
+      won_at = CASE WHEN $6 THEN COALESCE(won_at, now()) ELSE won_at END,
+      lost_at = CASE WHEN $7 THEN COALESCE(lost_at, now()) ELSE lost_at END, updated_at=now() WHERE id=$1`,
+  [l.id, stageId, JSON.stringify({ [stageId]: now.toISOString(), ...(l.reached || {}) }), reasons ? String(reason) : null, k !== 'open' ? now : null, k === 'won', k === 'lost']);
+  await log(l.id, `المرحلة: ${st.n}${reasons ? ' · السبب: ' + reason : ''}`, by);
+  if (k !== 'open') await resolveNotifs(l.id, ['sla', 'lead', 'task', 'escalate']);
+  fire('lead.stage_changed', { lead_id: l.id, from: l.stage, to: stageId });
+  if (k === 'won') fire('lead.won', { lead_id: l.id });
+  if (k === 'lost' || k === 'junk') fire('lead.lost', { lead_id: l.id });
+  return true;
+}
+
+export async function assignLead(l, agentId, byUser = null) {
+  if (+agentId === l.agent_id) return false;
+  const a = await one('SELECT * FROM users WHERE id=$1 AND active', [agentId]);
+  if (!a) throw bad('بياع مش موجود');
+  await q(`UPDATE leads SET agent_id=$2, escalated=false, first_agent=COALESCE(first_agent, $3), updated_at=now() WHERE id=$1`, [l.id, a.id, l.agent_id]);
+  await resolveNotifs(l.id, ['escalate']);
+  await log(l.id, `اتحول لـ ${a.name}${byUser ? ` (بواسطة ${byUser.name})` : ''}`, byUser?.id || null);
+  await notify(a.id, 'lead', `${byUser ? byUser.name + ' حوّل لك' : 'اتحول لك'} الليد ${l.name}`, l.id, byUser?.id || null);
+  fire('lead.assigned', { lead_id: l.id, agent_id: a.id });
+  return true;
+}

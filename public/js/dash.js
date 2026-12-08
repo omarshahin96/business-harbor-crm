@@ -1,0 +1,204 @@
+// Dashboard (home) and the admin reports page
+const DS = LS.get('dash', { p: '30', ag: '', wt: 'wait' });
+const PERIODS = [['today', 'اليوم'], ['7', '7 أيام'], ['30', '30 يوم'], ['month', 'الشهر ده'], ['lmonth', 'الشهر اللي فات']];
+function periodRange(p) {
+  const now = Date.now(), t0 = dayS(now);
+  if (p === 'today') return [t0, now, t0 - D, t0];
+  if (p === 'month' || p === 'lmonth') {
+    const d = new Date(t0); d.setDate(1); const m0 = d.getTime();
+    const pd = new Date(m0); pd.setMonth(pd.getMonth() - 1); const pm0 = pd.getTime();
+    const ppd = new Date(pm0); ppd.setMonth(ppd.getMonth() - 1);
+    return p === 'month' ? [m0, now, pm0, pm0 + (now - m0)] : [pm0, m0, ppd.getTime(), pm0];
+  }
+  const n = +p || 30, from = t0 - (n - 1) * D;
+  return [from, now, from - n * D, from];
+}
+// funnel: a stage counts as reached if the lead is in it, passed it, or ever touched it
+const ORDER = () => [...openStages().map((s) => s.id), firstOf('won')];
+function reached(l, id) {
+  if (id === 'contacted') return !!(l.reached?.contacted || l.first_response_min != null || l.attempts > 0 || (l.stage !== 'new' && kind(l.stage) !== 'junk'));
+  if (l.reached && l.reached[id]) return true;
+  const O = ORDER(), a = O.indexOf(l.stage), b = O.indexOf(id);
+  if (a >= 0 && b >= 0) return a >= b;
+  return O.slice(O.indexOf(id) + 1).some((x) => l.reached?.[x]);
+}
+function funnel(L) {
+  const valid = L.filter((l) => kind(l.stage) !== 'junk');
+  const mid = openStages().filter((s) => !['new', 'noans'].includes(s.id));
+  return [['الليدات', L.length], ['ليدات صالحة', valid.length], ['تم التواصل', valid.filter((l) => reached(l, 'contacted')).length],
+    ...mid.map((s) => [s.n, valid.filter((l) => reached(l, s.id)).length]), ['تعاقد', valid.filter((l) => kind(l.stage) === 'won').length]];
+}
+const inR = (t, a, b) => { const x = T(t); return x >= a && x < b; };
+function hbars(rows, color, total) {
+  if (!rows.length) return '<p class="empty">مافيش بيانات لسه</p>';
+  const mx = Math.max(1, ...rows.map((r) => r[1])), tot = total || rows.reduce((a, r) => a + r[1], 0);
+  return rows.map(([n, v, c, sub]) => `<div class="hb"><span title="${esc(n)}">${esc(n)}</span><div class="tr"><div class="fi" style="width:${(v / mx) * 100}%;--c:${c || color || 'var(--pri)'}"></div></div><span class="v">${v}<small>${sub ?? pct(v, tot) + '%'}</small></span></div>`).join('');
+}
+function barChart(days, series) {
+  // days: [t0...], series: [{n,c,v:[...]}]
+  const W = 720, Hh = 210, pl = 30, pb = 26, pt = 10, n = days.length;
+  const mx = Math.max(4, ...series.flatMap((s) => s.v));
+  const step = Math.ceil(mx / 4), top = step * 4;
+  const bw = (W - pl) / n, y = (v) => pt + (Hh - pt - pb) * (1 - v / top);
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const yy = y(step * i); g += `<line class="gl" x1="${pl}" x2="${W}" y1="${yy}" y2="${yy}"/><text class="ax" x="${pl - 6}" y="${yy + 3.5}" text-anchor="end">${step * i}</text>`; }
+  const every = Math.ceil(n / 10);
+  days.forEach((d, i) => {
+    const x = pl + i * bw, inner = Math.min(26, bw * 0.7), sw = inner / series.length;
+    series.forEach((s, j) => { const v = s.v[i]; if (v) g += `<rect x="${x + (bw - inner) / 2 + j * sw}" y="${y(v)}" width="${Math.max(2, sw - 1.5)}" height="${Hh - pb - y(v)}" rx="3" fill="${s.c}"><title>${new Date(d).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' })} · ${s.n}: ${v}</title></rect>`; });
+    if (i % every === 0) g += `<text class="ax" x="${x + bw / 2}" y="${Hh - 8}" text-anchor="middle">${new Date(d).toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' })}</text>`;
+  });
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="رسم بياني">${g}</svg></div><div class="legend">${series.map((s) => `<span><i style="--c:${s.c}"></i>${s.n} <b>${s.v.reduce((a, b) => a + b, 0)}</b></span>`).join('')}</div>`;
+}
+function donut(rows) {
+  const tot = rows.reduce((a, r) => a + r[1], 0);
+  if (!tot) return '<p class="empty">مافيش بيانات لسه</p>';
+  const R = 52, C = 2 * Math.PI * R; let off = 0;
+  const arcs = rows.map(([n, v, c]) => { const len = (v / tot) * C; const s = `<circle r="${R}" cx="70" cy="70" fill="none" stroke="${c}" stroke-width="22" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"><title>${esc(n)}: ${v}</title></circle>`; off += len; return s; }).join('');
+  return `<div class="donut"><svg viewBox="0 0 140 140">${arcs}<text x="70" y="68" text-anchor="middle" style="font:700 22px var(--f);fill:var(--ink)">${tot}</text><text x="70" y="88" text-anchor="middle" style="font:500 11px var(--f);fill:var(--muted)">ليد</text></svg>
+<div class="lg">${rows.map(([n, v, c]) => `<div><i class="dot" style="background:${c}"></i>${esc(n)}<b>${v} <small class="faint">${pct(v, tot)}%</small></b></div>`).join('')}</div></div>`;
+}
+const kpi = (ic, l, v, s, cl) => `<div class="kpi${cl ? ' cl' : ''}"${cl ? ` data-kgo="${cl}"` : ''}><span class="l"><span class="ic">${ico(ic, 's')}</span>${l}</span><span class="v num">${v}</span><span class="s">${s}</span></div>`;
+function dashLeads() { return DS.ag ? LEADS.filter((l) => String(l.agent_id || 'none') === DS.ag) : LEADS; }
+const WTABS = {
+  wait: ['مستني رد', needsReply, (l) => T(l.last_in_at)],
+  over: ['متأخرة', (l) => !isClosed(l) && taskSt(l) === 'over', (l) => T(l.next_task.due)],
+  today: ['النهارده', (l) => !isClosed(l) && taskSt(l) === 'today', (l) => T(l.next_task.due)],
+  new: ['جديد', (l) => l.stage === 'new' && !l.first_response_min && !l.attempts, (l) => T(l.created_at)],
+  notask: ['بدون خطوة', (l) => !isClosed(l) && !l.next_task && l.stage !== 'new', (l) => -lastAct(l)],
+};
+V.dash = () => {
+  const [a, b, pa, pb] = periodRange(DS.p), A = dashLeads();
+  const cur = A.filter((l) => inR(l.created_at, a, b)), prev = A.filter((l) => inR(l.created_at, pa, pb));
+  const won = A.filter((l) => kind(l.stage) === 'won' && inR(l.won_at || l.closed_at, a, b)), wonP = A.filter((l) => kind(l.stage) === 'won' && inR(l.won_at || l.closed_at, pa, pb));
+  const wv = won.reduce((s, l) => s + l.value, 0), wvP = wonP.reduce((s, l) => s + l.value, 0);
+  const cnt = (L, id) => L.filter((l) => kind(l.stage) !== 'junk' && reached(l, id)).length;
+  const valid = (L) => L.filter((l) => kind(l.stage) !== 'junk').length;
+  const fr = (L) => median(L.filter((l) => l.first_response_min != null).map((l) => l.first_response_min));
+  const midId = openStages().find((s) => s.id === 'interested')?.id || openStages()[2]?.id, meetId = openStages().find((s) => s.id === 'meeting')?.id;
+  const conv = (L) => pct(L.filter((l) => kind(l.stage) === 'won').length, valid(L));
+  const m = fr(cur), mP = fr(prev);
+  const open = A.filter((l) => !isClosed(l)), openV = open.reduce((s, l) => s + l.value, 0);
+  const K = [
+    kpi('users', 'ليدات جديدة', cur.length, `${delta(cur.length, prev.length)} عن الفترة اللي قبلها`, 'new'),
+    kpi('phone', 'تم التواصل', pct(cnt(cur, 'contacted'), valid(cur)) + '%', `${cnt(cur, 'contacted')} من ${valid(cur)} ليد صالح`),
+    kpi('star', stName(midId) || 'مهتم', cnt(cur, midId), `${delta(cnt(cur, midId), cnt(prev, midId))} · ${pct(cnt(cur, midId), valid(cur))}% من الصالحة`),
+    meetId ? kpi('cal', stName(meetId), cnt(cur, meetId), `${delta(cnt(cur, meetId), cnt(prev, meetId))} عن الفترة اللي قبلها`) : '',
+    kpi('target', 'تعاقدات', won.length, `${delta(won.length, wonP.length)} عن الفترة اللي قبلها`, 'won'),
+    kpi('money', 'قيمة التعاقدات', money(wv), `${delta(wv, wvP)} ${won.length ? '· متوسط ' + money(Math.round(wv / won.length)) : ''}`),
+    kpi('trend', 'معدل التحويل', conv(cur) + '%', 'تعاقدات ÷ ليدات صالحة دخلت في الفترة'),
+    kpi('bolt', 'وسيط أول رد', fmtMin(m), `${delta(m || 0, mP, true)} · المهلة ${S.sla} د`),
+    kpi('kanban', 'البايبلاين المفتوح', open.length, openV ? 'قيمة متوقعة ' + money(openV) : 'ليد مفتوح دلوقتي', 'open'),
+  ].join('');
+  // per-day chart
+  const days = []; const d0 = DS.p === 'today' ? dayS(Date.now()) - 13 * D : dayS(a);
+  for (let t = d0; t < b && days.length < 92; t += D) days.push(dayS(t + 2 * H));
+  const byDay = (L, f) => days.map((d) => L.filter((l) => dayS(T(f(l))) === d).length);
+  const chart = barChart(days, [{ n: 'ليدات', c: '#26488A', v: byDay(A, (l) => l.created_at) }, { n: 'تعاقدات', c: '#16824b', v: byDay(A.filter((l) => kind(l.stage) === 'won'), (l) => l.won_at || l.closed_at) }]);
+  const pipe = openStages().map((s) => { const L = open.filter((l) => l.stage === s.id); return [s.n, L.length, stC(s.id), L.some((l) => l.value) ? money(L.reduce((x, l) => x + l.value, 0)) : '']; });
+  const srcRows = countBy(cur, (l) => l.src).map(([k, v], i) => [SRC[k] || k, v, ['#26488A', '#6E3287', '#0b7285', '#b7791f'][i % 4]]);
+  // campaigns
+  const camps = uniq(cur.map((l) => l.campaign)).map((c) => { const L = cur.filter((l) => l.campaign === c); return { c, n: L.length, v: valid(L), ct: cnt(L, 'contacted'), q: cnt(L, midId), w: L.filter((l) => kind(l.stage) === 'won').length, j: L.filter((l) => kind(l.stage) === 'junk').length }; }).sort((x, y) => y.n - x.n).slice(0, 8);
+  const noC = cur.filter((l) => !l.campaign).length;
+  // agents
+  const ag = isAdmin() && !DS.ag ? agents().filter((u) => u.in_pool || LEADS.some((l) => l.agent_id === u.id)).map((u) => {
+    const L = cur.filter((l) => l.agent_id === u.id), mine = LEADS.filter((l) => l.agent_id === u.id);
+    return { u, n: L.length, m: fr(L), w: A.filter((l) => l.agent_id === u.id && kind(l.stage) === 'won' && inR(l.won_at || l.closed_at, a, b)).length, late: mine.filter(isLate).length, over: TASKS.filter((t) => !t.done && t.assignee === u.id && tState(false, t.due_at) === 'over').length, open: mine.filter((l) => !isClosed(l)).length };
+  }) : null;
+  // work widget
+  const mineOnly = isAdmin() ? A : LEADS.filter((l) => l.agent_id === ME.id);
+  const wt = WTABS[DS.wt] ? DS.wt : 'wait', [, wf, ws] = WTABS[wt];
+  const wl = mineOnly.filter(wf).sort((x, y) => ws(x) - ws(y));
+  const upT = TASKS.filter((t) => !t.done && (isAdmin() ? !DS.ag || String(t.assignee) === DS.ag : t.assignee === ME.id)).sort((x, y) => T(x.due_at) - T(y.due_at)).slice(0, 7);
+  const hi = new Date().getHours();
+  return `<div class="page">
+<div class="ph"><div><h2>${hi < 12 ? 'صباح الخير' : 'مساء الخير'}، ${esc(ME.name.split(' ')[0])}</h2><p>${new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })} · ${LEADS.filter(needsReply).length ? `<b style="color:var(--bad)">${LEADS.filter(needsReply).length} عميل مستني رد</b>` : 'مافيش حد مستني رد'}</p></div>
+<div class="act">${isAdmin() ? `<select id="dAg" aria-label="البياع">${opt([['none', 'غير موزع'], ...agents().map((u) => [String(u.id), u.name])], DS.ag, 'كل الفريق')}</select>` : ''}<div class="seg">${PERIODS.map(([k, n]) => `<button data-dp="${k}" aria-pressed="${DS.p === k}">${n}</button>`).join('')}</div></div></div>
+<div class="kpis">${K}</div>
+<div class="gd">
+ <div class="card"><div class="hd"><h3>الليدات والتعاقدات يوم بيوم</h3><p>${DS.p === 'today' ? 'آخر 14 يوم' : PERIODS.find((x) => x[0] === DS.p)[1]}</p></div><div class="bd">${chart}</div></div>
+ <div class="card work"><div class="hd"><h3>شغلك دلوقتي</h3></div><div class="bd" style="padding-top:8px"><div class="wtabs" role="tablist">${Object.entries(WTABS).map(([k, [n, f]]) => { const c = mineOnly.filter(f).length; return `<button role="tab" data-wt="${k}" aria-selected="${wt === k}">${n}${c ? `<span class="c${['wait', 'over'].includes(k) ? ' hot' : ''}">${c}</span>` : ''}</button>`; }).join('')}</div>
+ ${wl.slice(0, 8).map((l) => `<div class="it" data-id="${l.id}">${avatar(l.name)}<div class="tx"><b dir="auto">${esc(l.name)}</b><small>${wt === 'wait' ? `<span dir="auto">${esc(l.last_msg_text || '')}</span>` : (wt === 'over' || wt === 'today') ? esc(l.next_task.text) + ' · ' + fmtDue(T(l.next_task.due)) : stName(l.stage) + ' · ' + (SRC[l.src] || l.src) + (l.campaign ? ' · ' + esc(l.campaign) : '')}</small></div><small class="${wt === 'wait' && isLate(l) ? 'tag bad' : 'faint'}">${ago(wt === 'wait' ? T(l.last_in_at) : wt === 'new' ? T(l.created_at) : wt === 'notask' ? lastAct(l) : T(l.next_task.due))}</small></div>`).join('') || `<p class="empty"><b>كله تمام هنا</b>مافيش حاجة في القايمة دي</p>`}
+ ${wl.length > 8 ? `<button class="btn ghost sm" data-wall="${wt}" style="width:100%;margin-top:6px">عرض الـ ${wl.length} في صفحة الليدات</button>` : ''}</div></div>
+</div>
+<div class="g3" style="margin-top:14px">
+ <div class="card"><div class="hd"><h3>البايبلاين دلوقتي</h3><p>${open.length} ليد مفتوح</p></div><div class="bd">${hbars(pipe, null, open.length)}</div></div>
+ <div class="card"><div class="hd"><h3>مصادر الليدات</h3><p>في الفترة</p></div><div class="bd">${donut(srcRows)}</div></div>
+ <div class="card"><div class="hd"><h3>التاسكات الجاية</h3><div class="act"><a class="btn ghost sm" href="#tasks">الكل</a></div></div><div class="bd tlist" style="padding:12px 14px" id="dTasks">${upT.map((t) => taskRow(t, true)).join('') || '<p class="empty"><b>مافيش تاسكات مفتوحة</b>حدد خطوة جاية لكل عميل من الكارت بتاعه</p>'}</div></div>
+</div>
+<div class="${ag ? 'g2' : ''}" style="margin-top:14px">
+ <div class="card"><div class="hd"><h3>أداء الحملات</h3><p>الليدات اللي دخلت في الفترة</p></div><div class="bd" style="padding:8px 0 0"><div class="tw" style="border:0;box-shadow:none"><table><thead><tr><th>الحملة</th><th class="n">ليدات</th><th class="n">تواصل</th><th class="n">${esc(stName(midId) || 'مهتم')}</th><th class="n">تعاقد</th><th class="n">غير صالح</th></tr></thead><tbody>
+ ${camps.map((c) => `<tr data-cmp="${esc(c.c)}" style="cursor:pointer"><td><b>${esc(c.c)}</b></td><td class="n">${c.n}</td><td class="n">${pct(c.ct, c.v)}%</td><td class="n">${c.q}</td><td class="n"><b>${c.w}</b></td><td class="n">${c.j ? pct(c.j, c.n) + '%' : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">مافيش ليدات بحملات في الفترة دي</td></tr>'}
+ ${noC ? `<tr><td class="faint">بدون حملة (واتساب / يدوي)</td><td class="n">${noC}</td><td colspan="4"></td></tr>` : ''}</tbody></table></div></div></div>
+ ${ag ? `<div class="card"><div class="hd"><h3>الفريق</h3><p>في الفترة · والحالي دلوقتي</p></div><div class="bd" style="padding:8px 0 0"><div class="tw" style="border:0;box-shadow:none"><table><thead><tr><th>البياع</th><th class="n">ليدات</th><th class="n">وسيط أول رد</th><th class="n">تعاقدات</th><th class="n">مفتوح</th><th class="n">مستني رد</th><th class="n">تاسكات متأخرة</th></tr></thead><tbody>
+ ${ag.map((r) => `<tr data-dag="${r.u.id}" style="cursor:pointer"><td><span style="display:inline-flex;gap:8px;align-items:center">${avatar(r.u.name, r.u.id, 'sm')}${esc(r.u.name)}</span></td><td class="n">${r.n}</td><td class="n" style="${r.m > S.sla ? 'color:var(--bad);font-weight:700' : ''}">${fmtMin(r.m)}</td><td class="n"><b>${r.w}</b></td><td class="n">${r.open}</td><td class="n" style="${r.late ? 'color:var(--bad);font-weight:700' : ''}">${r.late}</td><td class="n" style="${r.over ? 'color:var(--bad);font-weight:700' : ''}">${r.over}</td></tr>`).join('')}</tbody></table></div></div></div>` : ''}
+</div></div>`;
+};
+const saveDS = () => LS.set('dash', DS);
+// jump to the leads page with a ready-made filter
+function goLeads(conds, quick = '') { LV.filter = { logic: 'and', conds }; LV.quick = quick; LV.viewId = ''; LV.page = 0; LS.set('lv', { ...LV, sel: undefined, q: undefined }); location.hash = '#leads'; }
+B.dash = (v) => {
+  v.querySelectorAll('[data-dp]').forEach((b) => (b.onclick = () => { DS.p = b.dataset.dp; saveDS(); render(); }));
+  v.querySelectorAll('[data-wt]').forEach((b) => (b.onclick = () => { DS.wt = b.dataset.wt; saveDS(); render(); }));
+  const ag = $('dAg'); if (ag) ag.onchange = () => { DS.ag = ag.value; saveDS(); render(); };
+  const its = [...v.querySelectorAll('.work .it')];
+  its.forEach((e) => (e.onclick = () => openLead(+e.dataset.id, its.map((x) => +x.dataset.id))));
+  v.querySelectorAll('[data-wall]').forEach((b) => (b.onclick = () => goLeads([], { wait: 'wait', over: 'over', today: 'today', new: 'new', notask: 'notask' }[b.dataset.wall])));
+  v.querySelectorAll('[data-cmp]').forEach((r) => (r.onclick = () => goLeads([{ k: 'campaign', op: 'in', v: [r.dataset.cmp] }])));
+  v.querySelectorAll('[data-dag]').forEach((r) => (r.onclick = () => goLeads([{ k: 'agent', op: 'in', v: [r.dataset.dag] }])));
+  v.querySelectorAll('[data-kgo]').forEach((k) => (k.onclick = () => {
+    const [a, b] = periodRange(DS.p), iso = (t) => new Date(t).toISOString().slice(0, 10);
+    const ag = DS.ag ? [{ k: 'agent', op: 'in', v: [DS.ag] }] : [];
+    const g = k.dataset.kgo;
+    if (g === 'new') goLeads([...ag, { k: 'created_at', op: 'btw', v: [iso(a), iso(b)] }]);
+    else if (g === 'won') goLeads([...ag, { k: 'won_at', op: 'btw', v: [iso(a), iso(b)] }]);
+    else goLeads([...ag, { k: 'status', op: 'in', v: ['open'] }]);
+  }));
+  bindTaskRows($('dTasks') || v, () => refreshSoon());
+};
+
+// ---------- reports (admin) ----------
+const RP = LS.get('rp', { range: 30, bd: 'agent' });
+V.reports = () => {
+  const since = RP.range ? dayS(Date.now()) - (RP.range - 1) * D : 0;
+  const L = LEADS.filter((l) => T(l.created_at) >= since);
+  const fn = funnel(L), validN = fn[1][1];
+  const fr = L.filter((l) => l.first_response_min != null).map((l) => l.first_response_min), med = median(fr);
+  const won = L.filter((l) => kind(l.stage) === 'won'), wonV = won.reduce((a, l) => a + l.value, 0);
+  const lost = L.filter((l) => kind(l.stage) === 'lost'), junk = L.filter((l) => kind(l.stage) === 'junk');
+  const K = [kpi('users', 'الليدات', L.length, RP.range ? `آخر ${RP.range} يوم` : 'كل الفترة'), kpi('check', 'ليدات صالحة', validN, pct(validN, L.length) + '% من الليدات'), kpi('phone', 'تم التواصل', fn[2][1], pct(fn[2][1], validN) + '% من الصالحة'),
+    kpi('target', 'تعاقدات', won.length, pct(won.length, validN) + '% من الصالحة'), kpi('money', 'قيمة العقود', money(wonV), won.length ? 'متوسط ' + money(Math.round(wonV / won.length)) : '—'),
+    kpi('bolt', 'وسيط أول رد', fmtMin(med), fr.length ? `${pct(fr.filter((x) => x <= S.sla).length, fr.length)}% خلال ${S.sla} د` : 'لسه مافيش ردود'), kpi('x', 'خسارة / غير صالح', lost.length + junk.length, `${lost.length} خسارة · ${junk.length} غير صالح`)].join('');
+  const speed = [['أقل من 5 د', fr.filter((x) => x < 5).length, '#16824b'], ['5 لـ 15 د', fr.filter((x) => x >= 5 && x < 15).length, '#0b7285'], ['15 لـ 60 د', fr.filter((x) => x >= 15 && x < 60).length, '#b7791f'], ['أكتر من ساعة', fr.filter((x) => x >= 60).length, '#c63535']];
+  const dims = { agent: ['البياع', (l) => uName(l.agent_id)], src: ['المصدر', (l) => SRC[l.src] || l.src], campaign: ['الحملة', (l) => l.campaign || 'بدون'], adset: ['المجموعة الإعلانية', (l) => l.adset || 'بدون'], ad: ['الإعلان', (l) => l.ad || 'بدون'], form: ['الفورم', (l) => l.form || 'بدون'], ...Object.fromEntries(S.fields.filter((f) => f.t === 'select').map((f) => ['cf:' + f.id, [f.n, (l) => (l.cf || {})[f.id] || 'غير محدد']])) };
+  if (!dims[RP.bd]) RP.bd = 'agent';
+  const [dn, dfn] = dims[RP.bd];
+  const groups = uniq(L.map(dfn)).map((g) => [g, L.filter((l) => dfn(l) === g)]).sort((a, b) => b[1].length - a[1].length);
+  const heads = fn.slice(2).map((f) => f[0]);
+  const brow = (name, M, cls = '') => { const f = funnel(M), m = median(M.filter((l) => l.first_response_min != null).map((l) => l.first_response_min)); const lj = M.filter((l) => ['lost', 'junk'].includes(kind(l.stage))).length; const rev = M.filter((l) => kind(l.stage) === 'won').reduce((a, l) => a + l.value, 0);
+    return `<tr class="${cls}"><td>${esc(name)}</td><td class="n">${f[0][1]}</td><td class="n">${pct(f[1][1], f[0][1])}%</td>${f.slice(2).map((x, i) => `<td class="n">${i === f.length - 3 ? `<b>${x[1]}</b>` : x[1]}</td>`).join('')}<td class="n">${pct(f[f.length - 1][1], f[1][1])}%</td><td class="n">${fmtMin(m)}</td><td class="n">${lj}</td><td class="n">${money(rev)}</td></tr>`; };
+  const lostWhere = countBy(lost, (l) => { const O = ORDER(); for (let i = O.length - 2; i >= 0; i--) if (reached(l, O[i])) return stName(O[i]); return stName(O[0]); });
+  const st = agents().filter((a) => a.in_pool || L.some((l) => l.agent_id === a.id)).map((a) => {
+    const M = L.filter((l) => l.agent_id === a.id), f2 = M.filter((l) => l.first_response_min != null).map((l) => l.first_response_min);
+    return { a, n: M.length, med: median(f2), inS: f2.length ? pct(f2.filter((x) => x <= S.sla).length, f2.length) + '%' : '—', att: M.length ? (M.reduce((s, l) => s + (l.attempts || 0), 0) / M.length).toFixed(1) : '—',
+      untouched: M.filter((l) => l.stage === 'new').length, tOver: TASKS.filter((t) => !t.done && t.assignee === a.id && tState(false, t.due_at) === 'over').length, late: M.filter(isLate).length, esc: M.filter((l) => l.escalated && !isClosed(l)).length, won: M.filter((l) => kind(l.stage) === 'won').length };
+  });
+  const red = (v, bad) => `<td class="n" style="${bad ? 'color:var(--bad);font-weight:700' : ''}">${v}</td>`;
+  return `<div class="page"><div class="ph"><div><h2>التقارير</h2><p>الفانل، السرعة، أسباب الخسارة وأداء كل بُعد</p></div><div class="act"><div class="seg">${[[7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم'], [0, 'الكل']].map(([v, n]) => `<button data-rg="${v}" aria-pressed="${RP.range === v}">${n}</button>`).join('')}</div><button class="btn" id="rpCsv">${ico('dl', 's')}تصدير</button></div></div>
+<div class="kpis">${K}</div>
+<div class="gd"><div class="card"><div class="hd"><h3>الفانل مرحلة بمرحلة</h3><p>العدد · من اللي قبلها · من الإجمالي</p></div><div class="bd"><div class="fun">${fn.map(([n, v], i) => `<div class="r"><span>${esc(n)}</span><div class="bar"><div style="width:${Math.max(4, (v / Math.max(1, fn[0][1])) * 100)}%">${v}</div></div><span class="p">${i ? pct(v, fn[i - 1][1]) + '% · ' : ''}${pct(v, fn[0][1])}%</span></div>`).join('')}</div></div></div>
+<div class="card"><div class="hd"><h3>سرعة أول رد</h3><p>المهلة ${S.sla} دقيقة</p></div><div class="bd">${hbars(speed)}</div></div></div>
+<div class="g3" style="margin-top:14px"><div class="card"><div class="hd"><h3>أسباب الخسارة</h3></div><div class="bd">${hbars(countBy(lost, (l) => l.close_reason || 'بدون سبب'), '#c63535')}</div></div>
+<div class="card"><div class="hd"><h3>أسباب غير صالح</h3></div><div class="bd">${hbars(countBy(junk, (l) => l.close_reason || 'بدون سبب'), '#8b91a8')}</div></div>
+<div class="card"><div class="hd"><h3>الخسارة بتحصل فين</h3><p>آخر مرحلة وصلها العميل</p></div><div class="bd">${hbars(lostWhere, '#c63535')}</div></div></div>
+<div class="card" style="margin-top:14px"><div class="hd"><h3>انضباط البياعين</h3><p>الأحمر محتاج متابعة</p></div><div class="bd" style="padding:8px 0 0"><div class="tw" style="border:0;box-shadow:none"><table><thead><tr><th>البياع</th><th class="n">ليدات</th><th class="n">وسيط أول رد</th><th class="n">الرد خلال ${S.sla}د</th><th class="n">متوسط المحاولات</th><th class="n">جديد ماتلمسش</th><th class="n">تاسكات متأخرة</th><th class="n">مستني رد</th><th class="n">3 محاولات</th><th class="n">تعاقدات</th></tr></thead><tbody>
+${st.map((s) => `<tr><td><span style="display:inline-flex;gap:8px;align-items:center">${avatar(s.a.name, s.a.id, 'sm')}${esc(s.a.name)}</span></td><td class="n">${s.n}</td>${red(fmtMin(s.med), s.med > S.sla)}<td class="n">${s.inS}</td><td class="n">${s.att}</td>${red(s.untouched, s.untouched)}${red(s.tOver, s.tOver)}${red(s.late, s.late)}${red(s.esc, s.esc)}<td class="n"><b>${s.won}</b></td></tr>`).join('') || '<tr><td colspan="10" class="empty">مافيش بياعين في التوزيع</td></tr>'}</tbody></table></div></div></div>
+<div class="card" style="margin-top:14px"><div class="hd"><h3>التفصيل حسب</h3></div><div class="bd"><div class="tabs" role="tablist" style="margin-top:-6px">${Object.entries(dims).map(([k, [n]]) => `<button role="tab" data-bd="${esc(k)}" aria-selected="${k === RP.bd}">${esc(n)}</button>`).join('')}</div>
+<div class="tw"><table id="rpT"><thead><tr><th>${esc(dn)}</th><th class="n">ليدات</th><th class="n">صالحة</th>${heads.map((h) => `<th class="n">${esc(h)}</th>`).join('')}<th class="n">التحويل</th><th class="n">وسيط أول رد</th><th class="n">خسارة / غير صالح</th><th class="n">قيمة العقود</th></tr></thead><tbody>${groups.map(([g, M]) => brow(g, M)).join('') || `<tr><td colspan="${heads.length + 7}" class="empty">مافيش بيانات لسه</td></tr>`}${groups.length ? brow('الإجمالي', L, 'tot') : ''}</tbody></table></div>
+<details style="margin-top:10px"><summary class="sm muted">طريقة الحساب</summary><ul class="steps"><li><b>ليد صالح:</b> كل الليدات ناقص غير الصالح.</li><li><b>التواصل:</b> ليدات اتردّ عليها أو اتسجلها محاولة ÷ الصالحة.</li><li><b>المراحل:</b> وصلت المرحلة في أي وقت، حتى لو اتقفلت خسارة بعدها.</li><li><b>التحويل:</b> تعاقدات ÷ ليدات صالحة.</li><li><b>وقت أول رد:</b> الدقايق بين دخول الليد وأول رد أو مكالمة.</li></ul></details></div></div></div>`;
+};
+B.reports = (v) => {
+  v.querySelectorAll('[data-rg]').forEach((b) => (b.onclick = () => { RP.range = +b.dataset.rg; LS.set('rp', RP); render(); }));
+  v.querySelectorAll('[data-bd]').forEach((b) => (b.onclick = () => { RP.bd = b.dataset.bd; LS.set('rp', RP); render(); }));
+  const c = $('rpCsv'); if (c) c.onclick = () => { const rows = [...$('rpT').querySelectorAll('tr')].map((r) => [...r.children].map((x) => x.textContent.trim())); download(`report-${RP.bd}-${new Date().toISOString().slice(0, 10)}.csv`, csv(rows)); };
+};
