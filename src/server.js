@@ -10,6 +10,7 @@ import apiV1, { newKey } from './api.js';
 import * as hooks from './hooks.js';
 import * as wa from './wa.js';
 import * as fb from './fb.js';
+import * as demo from './demo.js';
 
 const app = express();
 const SECRET = process.env.SESSION_SECRET || 'dev-secret-change-me';
@@ -310,6 +311,9 @@ app.put('/api/me/prefs', wrap(async (req, res) => {
 }));
 
 // ---------- API keys & webhooks (admin) ----------
+app.get('/api/demo', admin, wrap(async (req, res) => res.json({ on: await demo.hasDemo() })));
+app.post('/api/demo', admin, wrap(async (req, res) => { const n = await demo.seedDemo(); emit('settings', {}, () => true); res.json({ added: n }); }));
+app.delete('/api/demo', admin, wrap(async (req, res) => { const n = await demo.clearDemo(); emit('settings', {}, () => true); res.json({ removed: n }); }));
 app.get('/api/keys', admin, wrap(async (req, res) => res.json(await all('SELECT id,name,prefix,created_at,last_used_at,revoked FROM api_keys ORDER BY id DESC'))));
 app.post('/api/keys', admin, wrap(async (req, res) => {
   const name = String(req.body.name || '').trim() || 'مفتاح';
@@ -504,6 +508,7 @@ async function escalate() {
 
 async function main() {
   await migrate();
+  if (process.env.SEED_DEMO === '1') demo.seedDemo().then((n) => n && console.log('demo leads added:', n)).catch(console.error);
   const count = await one('SELECT count(*)::int c FROM users');
   if (!count.c) {
     const email = process.env.ADMIN_EMAIL, pass = process.env.ADMIN_PASSWORD;
