@@ -75,7 +75,16 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS reached jsonb NOT NULL DEFAULT '{}';
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS closed_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
-    ALTER TABLE leads ADD COLUMN IF NOT EXISTS escalated boolean NOT NULL DEFAULT false;`);
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS escalated boolean NOT NULL DEFAULT false;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_call_at timestamptz;
+    ALTER TABLE notifs ADD COLUMN IF NOT EXISTS ref int;`);
+  // notifications whose reason is already gone (replied, task done, lead closed) stop counting
+  await q(`UPDATE notifs n SET read=true FROM leads l WHERE n.lead_id=l.id AND NOT n.read AND (
+      (n.kind='sla' AND l.last_msg_dir IS DISTINCT FROM 'in')
+      OR (n.kind='task' AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.lead_id=l.id AND NOT t.done))
+      OR (n.kind='lead' AND l.first_response_min IS NOT NULL)
+      OR (n.kind='escalate' AND NOT l.escalated)
+      OR (n.kind IN ('sla','lead','task','escalate') AND l.closed_at IS NOT NULL))`);
   // English close reasons from v2 -> Arabic (only if untouched defaults)
   const EN = { lostReasons: ['No Answer', 'Not Interested', 'Price', 'Not Now', 'Not Eligible', 'Competitor'], junkReasons: ['Wrong Number', 'Duplicate', 'Spam', 'Job Seeker', 'Out of Scope'] };
   for (const k of Object.keys(EN)) {

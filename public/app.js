@@ -55,7 +55,8 @@ const closedStages = () => S.stages.filter((s) => s.k && s.k !== 'open');
 const firstOf = (k) => S.stages.find((s) => s.k === k)?.id;
 const cfVal = (f, v) => (f.t === 'number' && v !== '' && v != null ? (+v).toLocaleString('ar-EG') : v);
 const money = (v) => (v ? Number(v).toLocaleString('en-US') : '—');
-const needsReply = (l) => l.last_msg_dir === 'in' && !isClosed(l);
+// waiting for us = customer wrote last, and no answered call since then
+const needsReply = (l) => l.last_msg_dir === 'in' && !isClosed(l) && !(T(l.last_call_at) > T(l.last_in_at));
 const isLate = (l) => needsReply(l) && Date.now() - T(l.last_in_at) > (S.sla || 15) * MIN;
 const taskSt = (l) => (l.next_task ? tState(false, l.next_task.due) : null);
 const lastAct = (l) => T(l.last_msg_at || l.created_at);
@@ -340,12 +341,11 @@ async function openLead(id, list) {
 function drawLead() {
   const l = LD, k = kind(l.stage), dr = $('drawer');
   const i = navList.indexOf(l.id), nx = nextStage(l);
-  const canAtt = k === 'open' && ['new', 'noans'].includes(l.stage);
   dr.innerHTML = `<div class="dh">
 <span class="av lg">${ini(l.name)}</span>
 <div class="nm"><h3><span dir="auto">${esc(l.name)}</span>${escBadge(l)}${l.close_reason ? `<span class="tag ${k === 'lost' ? 'bad' : ''}">${esc(l.close_reason)}</span>` : ''}</h3><small>${phoneH(l.phone)} · ${SRC[l.src] || esc(l.src)}${l.campaign ? ' · ' + esc(l.campaign) : ''} · ${esc(uName(l.agent_id))}</small></div>
 <select class="stsel" id="dStage" style="--c:${stC(l.stage)}" aria-label="المرحلة">${S.stages.map((s) => `<option value="${esc(s.id)}"${s.id === l.stage ? ' selected' : ''}>${esc(s.n)}${s.k && s.k !== 'open' ? '' : ''}</option>`).join('')}</select>
-${canAtt ? `<button class="btn" id="dAtt" title="اتصلت أو بعت ومحدش رد">+ محاولة (${l.attempts || 0}/3)</button>` : ''}
+${k === 'open' ? `<button class="btn" id="dCall" title="سجّل مكالمة: رد ولا مردش">اتصلت${l.attempts ? ` <span class="tag${l.attempts >= 3 ? ' warn' : ''}">${l.attempts}/3</span>` : ''}</button>` : ''}
 ${nx ? `<button class="btn ${kind(nx.id) === 'won' ? 'good' : 'pri'}" id="dNext">${kind(nx.id) === 'won' ? 'تم التعاقد' : 'نقل لـ ' + esc(nx.n)}</button>` : ''}
 <div class="menuw"><button class="ib" id="dMenu" aria-label="إجراءات تانية" aria-expanded="${menuOpen}">${ico('dots')}</button>${menuOpen ? `<div class="menu" role="menu">
 ${k !== 'won' ? `<button data-go="${firstOf('won')}" style="color:var(--good)">تم التعاقد</button>` : ''}${k !== 'lost' ? `<button data-go="${firstOf('lost')}" style="color:var(--bad)">خسارة…</button>` : ''}${k !== 'junk' ? `<button data-go="${firstOf('junk')}">غير صالح…</button>` : ''}
@@ -360,7 +360,7 @@ ${l.escalated && !isClosed(l) ? `<div class="wawarn">عدّى 3 محاولات �
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   on('dClose', closeLead);
   on('dMenu', (e) => { e.stopPropagation(); menuOpen = !menuOpen; drawLead(); });
-  on('dAtt', () => patchLead(l, { attempt: true }, 'اتسجلت محاولة تواصل'));
+  on('dCall', () => callDialog(l));
   on('dNext', () => moveStage(l, nx.id));
   on('dPrev', () => openLead(navList[i - 1]));
   on('dNextL', () => openLead(navList[i + 1]));
@@ -388,6 +388,43 @@ async function moveStage(l, id) {
 function dialog(html) { $('dlg').innerHTML = html; $('modal').classList.add('open'); }
 function closeDialog() { $('modal').classList.remove('open'); $('dlg').innerHTML = ''; }
 $('modal').onclick = (e) => { if (e.target.id === 'modal') { closeDialog(); if (openId && LD) drawLead(); } };
+// "I called": first ask if the customer answered. No answer = an attempt; answered = contact + what came out of it.
+function callDialog(l) {
+  const n = (l.attempts || 0) + 1;
+  dialog(`<div class="hd"><div><b>اتصلت بـ ${esc(l.name)}</b><small>${phoneH(l.phone)}</small></div><button class="x" id="cX" aria-label="إلغاء">×</button></div>
+<form id="cF"><b>العميل رد؟</b><div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px">
+<button type="button" class="btn good" id="cYes" style="min-height:56px;font-size:1rem">رد</button>
+<button type="button" class="btn" id="cNo" style="min-height:56px;font-size:1rem;color:var(--bad)">مردش</button></div>
+<p class="small muted">"مردش" بتتسجل محاولة رقم ${n} من 3.${n >= 3 ? ' لو فضل مش بيرد 48 ساعة، الإدارة هيوصلها تنبيه.' : ''}</p></form>`);
+  $('cX').onclick = () => { closeDialog(); if (LD) drawLead(); };
+  $('cNo').onclick = async () => {
+    const r = await tryApi(() => api(`/api/leads/${l.id}/call`, { method: 'POST', body: { answered: false } }), `اتسجلت محاولة ${n} من 3. حدد معاد المحاولة الجاية`);
+    if (!r) return;
+    closeDialog(); chatMode = 'task'; await reloadOpen();
+    const tx = $('dTX'); if (tx) { tx.value = 'محاولة اتصال تانية'; tx.select(); }
+  };
+  $('cYes').onclick = () => {
+    const os = openStages(), cur = os.findIndex((s) => s.id === l.stage);
+    const fwd = os.filter((s, i) => i > cur && s.id !== 'noans');
+    const keep = !['new', 'noans'].includes(l.stage);
+    $('cF').innerHTML = `<b>وصلتوا لإيه؟</b>
+<div class="opts">${keep ? `<label class="opt"><input type="radio" name="cs" value="" checked><span><b>لسه في ${esc(stName(l.stage))}</b><small>نفس المرحلة</small></span></label>` : ''}${fwd.map((s, i) => `<label class="opt"><input type="radio" name="cs" value="${esc(s.id)}"${!keep && !i ? ' checked' : ''}><span><b>${esc(s.n)}</b></span></label>`).join('')}
+<label class="opt"><input type="radio" name="cs" value="${esc(firstOf('won'))}"><span><b style="color:var(--good)">تم التعاقد</b></span></label>
+<label class="opt"><input type="radio" name="cs" value="${esc(firstOf('lost'))}"><span><b style="color:var(--bad)">خسارة</b><small>هتختار السبب</small></span></label>
+<label class="opt"><input type="radio" name="cs" value="${esc(firstOf('junk'))}"><span><b>غير صالح</b><small>هتختار السبب</small></span></label></div>
+<textarea id="cN" placeholder="ملخص المكالمة (اختياري): اتكلمتوا في إيه؟" dir="auto"></textarea>
+<div class="bar"><button class="btn pri">حفظ</button><button type="button" class="btn" id="cB">رجوع</button></div>`;
+    $('cB').onclick = () => callDialog(l);
+    $('cF').onsubmit = async (e) => {
+      e.preventDefault();
+      const st = $('cF').querySelector('input[name=cs]:checked')?.value || '';
+      const r = await tryApi(() => api(`/api/leads/${l.id}/call`, { method: 'POST', body: { answered: true, note: $('cN').value } }), st ? null : 'اتسجلت المكالمة');
+      if (!r) return;
+      closeDialog();
+      if (st) await moveStage(l, st); else await reloadOpen();
+    };
+  };
+}
 function reasonDialog(l, id) {
   const k = kind(id), list = k === 'lost' ? S.lostReasons : S.junkReasons;
   dialog(`<div class="hd"><div><b>${esc(l.name)} ← ${esc(stName(id))}</b><small>${k === 'lost' ? 'عميل حقيقي ماكملش' : 'ليد مش صالح، بيتشال من الليدات الصالحة في التقارير'}</small></div><button class="x" id="rsX" aria-label="إلغاء">×</button></div>
@@ -686,6 +723,7 @@ function live() {
   if (es) es.close();
   es = new EventSource('/api/events');
   es.addEventListener('lead', (e) => { const d = JSON.parse(e.data); refreshSoon(); if (openId === d.id || (view === 'inbox' && curChat === d.id)) reloadOpen(); });
+  es.addEventListener('notifs-read', (e) => { const { ids } = JSON.parse(e.data); NOTIFS.forEach((n) => { if (ids.includes(n.id)) n.read = true; }); renderTop(); });
   es.addEventListener('notif', (e) => { const n = JSON.parse(e.data); NOTIFS.unshift(n); renderTop(); toast(n.text); notifyBrowser('مرسى الأعمال CRM', n.text, n.lead_id); });
   es.addEventListener('msg', (e) => { const d = JSON.parse(e.data); if (openId !== d.lead && !(view === 'inbox' && curChat === d.lead)) toast(`رسالة من ${d.name}: ${d.text}`); notifyBrowser(d.name, d.text, d.lead); });
   es.addEventListener('wa', (e) => setWA(JSON.parse(e.data)));

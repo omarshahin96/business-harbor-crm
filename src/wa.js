@@ -8,7 +8,7 @@ import makeWASocket, {
   isJidGroup, isJidBroadcast, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser,
 } from '@whiskeysockets/baileys';
 import { q, one, getSettings, findLeadByPhone, log } from './db.js';
-import { createLead, notify } from './leads.js';
+import { createLead, notify, resolveNotifs } from './leads.js';
 import { emit, emitLead } from './bus.js';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
@@ -88,7 +88,9 @@ async function handleMessage(uid, sock, m) {
       wa_jid=$4,wa_user=$5,
       first_response_min=COALESCE(first_response_min, GREATEST(1, round(extract(epoch from ($2 - created_at))/60)::int)),
       reached = jsonb_build_object('contacted', $2::timestamptz) || reached WHERE id=$1`, [lead.id, ts, body.slice(0, 300), jid, uid]);
-    await q(`UPDATE tasks SET done=true WHERE lead_id=$1 AND auto AND NOT done`, [lead.id]);
+    const closed = await q(`UPDATE tasks SET done=true WHERE lead_id=$1 AND auto AND NOT done RETURNING id`, [lead.id]);
+    if (closed.rows?.length) await resolveNotifs(lead.id, ['task'], closed.rows.map((t) => t.id));
+    await resolveNotifs(lead.id, ['sla', 'lead']);
   } else {
     await q(`UPDATE leads SET last_msg_at=$2,last_msg_text=$3,last_msg_dir='in',last_in_at=$2,unread=unread+1,sla_notified=false,
       wa_jid=$4,wa_user=$5 WHERE id=$1`, [lead.id, ts, body.slice(0, 300), jid, uid]);

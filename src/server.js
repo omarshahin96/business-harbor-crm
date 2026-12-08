@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { q, one, all, migrate, getSettings, setSetting, log, normPhone, closedIds } from './db.js';
 import { addClient, emitLead, emit } from './bus.js';
-import { createLead, notify, leadSummarySQL } from './leads.js';
+import { createLead, notify, resolveNotifs, leadSummarySQL } from './leads.js';
 import * as wa from './wa.js';
 import * as fb from './fb.js';
 
@@ -106,13 +106,14 @@ app.patch('/api/leads/:id', wrap(async (req, res) => {
     set('close_reason', reasons ? String(b.close_reason) : null);
     set('closed_at', st.k && st.k !== 'open' ? new Date() : null);
     logs.push(`المرحلة: ${st.n}${reasons ? ' · السبب: ' + b.close_reason : ''}`);
+    if (st.k && st.k !== 'open') await resolveNotifs(l.id, ['sla', 'lead', 'task', 'escalate']);
   }
   if (b.attempt) {
     set('attempts', (l.attempts || 0) + 1);
     set('last_attempt_at', new Date());
     set('escalated', false);
     logs.push(`محاولة تواصل رقم ${(l.attempts || 0) + 1}`);
-    if (l.stage === 'new' && !b.stage) { set('stage', 'noans'); set('reached', JSON.stringify({ noans: new Date().toISOString(), ...(l.reached || {}) })); }
+    if (l.stage === 'new' && !b.stage && !l.last_in_at) { set('stage', 'noans'); set('reached', JSON.stringify({ noans: new Date().toISOString(), ...(l.reached || {}) })); }
   }
   if (b.agent_id !== undefined && +b.agent_id !== l.agent_id) {
     if (req.user.role !== 'admin' && +b.agent_id !== req.user.id) {
@@ -121,7 +122,7 @@ app.patch('/api/leads/:id', wrap(async (req, res) => {
     const a = await one('SELECT * FROM users WHERE id=$1', [b.agent_id]);
     if (!a) return res.status(400).json({ error: 'بياع مش موجود' });
     set('agent_id', a.id);
-    if (!b.attempt) set('escalated', false);
+    if (!b.attempt) { set('escalated', false); await resolveNotifs(l.id, ['escalate']); }
     if (l.agent_id && !l.first_agent) set('first_agent', l.agent_id);
     logs.push(`اتحول لـ ${a.name} (بواسطة ${req.user.name})`);
     await notify(a.id, 'lead', `${req.user.name} حوّل لك الليد ${l.name}`, l.id, req.user.id);
@@ -179,10 +180,40 @@ app.post('/api/leads/:id/messages', wrap(async (req, res) => {
   await q(`UPDATE leads SET last_msg_at=now(),last_msg_text=$2,last_msg_dir='out',last_out_at=now(),unread=0,sla_notified=false,wa_jid=$3,wa_user=$4,
     first_response_min=COALESCE(first_response_min, GREATEST(1, round(extract(epoch from (now()-created_at))/60)::int)),
     reached = jsonb_build_object('contacted', now()) || reached WHERE id=$1`, [l.id, body.slice(0, 300), r.jid, sender]);
-  const closed = await q('UPDATE tasks SET done=true WHERE lead_id=$1 AND auto AND NOT done', [l.id]);
-  if (closed.rowCount) await log(l.id, 'اتقفلت متابعة "أول تواصل" تلقائياً بعد الرد');
+  await afterContact(l, 'بعد الرد');
   emitLead(l);
   res.json({ ok: true });
+}));
+
+// Reaching the customer (message out or answered call) closes the auto first-contact task and the reply alerts.
+async function afterContact(l, why) {
+  const closed = await all('UPDATE tasks SET done=true WHERE lead_id=$1 AND auto AND NOT done RETURNING id', [l.id]);
+  if (closed.length) { await log(l.id, `اتقفلت متابعة "أول تواصل" تلقائياً ${why}`); await resolveNotifs(l.id, ['task'], closed.map((t) => t.id)); }
+  await resolveNotifs(l.id, ['sla', 'lead']);
+}
+
+// One "I called" button: answered -> counts as contact (clears the wait, sets first response);
+// no answer -> an attempt (3 attempts + 48h without reply alerts the admins).
+app.post('/api/leads/:id/call', wrap(async (req, res) => {
+  const l = await getLead(req);
+  const note = String(req.body.note || '').trim();
+  if (req.body.answered) {
+    await q(`UPDATE leads SET last_call_at=now(), sla_notified=false, escalated=false,
+      first_response_min=COALESCE(first_response_min, GREATEST(1, round(extract(epoch from (now()-created_at))/60)::int)),
+      reached = jsonb_build_object('contacted', now()) || reached WHERE id=$1`, [l.id]);
+    await log(l.id, 'اتصال: العميل رد', req.user.id);
+    await afterContact(l, 'بعد المكالمة');
+    await resolveNotifs(l.id, ['escalate']);
+  } else {
+    const n = (l.attempts || 0) + 1;
+    const toNoans = l.stage === 'new' && !l.last_in_at;
+    await q(`UPDATE leads SET attempts=$2, last_attempt_at=now(), escalated=false
+      ${toNoans ? `, stage='noans', reached = reached || jsonb_build_object('noans', now())` : ''} WHERE id=$1`, [l.id, n]);
+    await log(l.id, `اتصال: مردش (محاولة ${n} من 3)`, req.user.id);
+  }
+  if (note) await q('INSERT INTO messages(lead_id,dir,body,by_user) VALUES($1,$2,$3,$4)', [l.id, 'nt', 'ملخص المكالمة: ' + note, req.user.id]);
+  emitLead(l);
+  res.json({ ok: true, attempts: req.body.answered ? l.attempts : (l.attempts || 0) + 1 });
 }));
 
 // ---------- tasks ----------
@@ -197,10 +228,10 @@ app.post('/api/leads/:id/tasks', wrap(async (req, res) => {
   const due = new Date(req.body.due);
   if (!text || isNaN(due)) return res.status(400).json({ error: 'اكتب المتابعة وميعادها' });
   const assignee = +req.body.assignee || l.agent_id || req.user.id;
-  await q('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by) VALUES($1,$2,$3,$4,$5)', [l.id, text, due, assignee, req.user.id]);
+  const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id', [l.id, text, due, assignee, req.user.id]);
   const a = await one('SELECT name FROM users WHERE id=$1', [assignee]);
   await log(l.id, `متابعة جديدة لـ ${a?.name}: ${text}`, req.user.id);
-  if (assignee !== req.user.id) await notify(assignee, 'task', `${req.user.name} عمل لك متابعة: ${text} (${l.name})`, l.id, req.user.id);
+  if (assignee !== req.user.id) await notify(assignee, 'task', `${req.user.name} عمل لك متابعة: ${text} (${l.name})`, l.id, req.user.id, t.id);
   emitLead(l);
   res.json({ ok: true });
 }));
@@ -210,6 +241,7 @@ app.patch('/api/tasks/:id', wrap(async (req, res) => {
   if (req.body.done !== undefined) {
     await q('UPDATE tasks SET done=$2 WHERE id=$1', [t.id, !!req.body.done]);
     await log(t.lead_id, (req.body.done ? 'تم إنجاز المتابعة: ' : 'إعادة فتح المتابعة: ') + t.text, req.user.id);
+    if (req.body.done) await resolveNotifs(t.lead_id, ['task'], [t.id]);
   }
   if (req.body.due) await q('UPDATE tasks SET due_at=$2, reminded=false WHERE id=$1', [t.id, new Date(req.body.due)]);
   emitLead({ id: t.lead_id, agent_id: t.agent_id });
@@ -219,6 +251,7 @@ app.delete('/api/tasks/:id', wrap(async (req, res) => {
   const t = await one('SELECT t.*, l.agent_id FROM tasks t JOIN leads l ON l.id=t.lead_id WHERE t.id=$1', [req.params.id]);
   if (!t || !(req.user.role === 'admin' || t.agent_id === req.user.id)) return res.status(404).json({ error: 'مش موجودة' });
   await q('DELETE FROM tasks WHERE id=$1', [t.id]);
+  await resolveNotifs(t.lead_id, ['task'], [t.id]);
   emitLead({ id: t.lead_id, agent_id: t.agent_id });
   res.json({ ok: true });
 }));
@@ -312,12 +345,12 @@ app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'in
 async function reminders() {
   const due = await all(`UPDATE tasks t SET reminded=true FROM leads l WHERE l.id=t.lead_id AND NOT t.done AND NOT t.reminded AND t.due_at <= now()
     RETURNING t.id, t.text, t.assignee, t.lead_id, l.name AS lead_name, l.agent_id`);
-  for (const t of due) await notify(t.assignee || t.agent_id, 'task', `تذكير: ${t.text} (${t.lead_name})`, t.lead_id);
+  for (const t of due) await notify(t.assignee || t.agent_id, 'task', `تذكير: ${t.text} (${t.lead_name})`, t.lead_id, null, t.id);
 }
 async function slaCheck() {
   const s = await getSettings();
   const late = await all(`UPDATE leads SET sla_notified=true WHERE last_msg_dir='in' AND NOT sla_notified AND NOT (stage = ANY($2))
-    AND last_in_at < now() - ($1 || ' minutes')::interval RETURNING id, name, agent_id`, [String(s.sla || 15), closedIds(s)]);
+    AND last_in_at < now() - ($1 || ' minutes')::interval AND (last_call_at IS NULL OR last_call_at < last_in_at) RETURNING id, name, agent_id`, [String(s.sla || 15), closedIds(s)]);
   for (const l of late) {
     await notify(l.agent_id, 'sla', `${l.name} مستني رد من أكتر من ${s.sla} دقيقة`, l.id);
     emitLead(l);
@@ -328,7 +361,7 @@ async function slaCheck() {
 async function escalate() {
   const s = await getSettings();
   const rows = await all(`UPDATE leads SET escalated=true WHERE NOT escalated AND attempts>=3 AND NOT (stage = ANY($1))
-    AND last_attempt_at < now() - interval '48 hours' AND (last_in_at IS NULL OR last_in_at < last_attempt_at)
+    AND last_attempt_at < now() - interval '48 hours' AND (last_in_at IS NULL OR last_in_at < last_attempt_at) AND (last_call_at IS NULL OR last_call_at < last_attempt_at)
     RETURNING id, name, agent_id`, [closedIds(s)]);
   if (!rows.length) return;
   const admins = await all(`SELECT id FROM users WHERE role='admin' AND active`);
