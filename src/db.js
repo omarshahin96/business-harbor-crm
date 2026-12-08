@@ -77,7 +77,17 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS escalated boolean NOT NULL DEFAULT false;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_call_at timestamptz;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS answers jsonb NOT NULL DEFAULT '{}';
     ALTER TABLE notifs ADD COLUMN IF NOT EXISTS ref int;`);
+  // older Facebook leads: rebuild the form answers from the form-data message
+  const old = await all(`SELECT l.id, m.body FROM leads l JOIN messages m ON m.lead_id=l.id AND m.dir='sys' AND m.body LIKE 'بيانات فورم فيسبوك%'
+    WHERE l.answers = '{}'::jsonb`);
+  for (const r of old) {
+    const a = {};
+    for (const line of r.body.split('\n').slice(1)) { const i = line.indexOf(': '); if (i > 0) a[line.slice(0, i).trim().replace(/ /g, '_')] = line.slice(i + 2).trim(); }
+    for (const k of ['full_name', 'first_name', 'last_name', 'phone_number', 'phone', 'email']) delete a[k];
+    if (Object.keys(a).length) await q('UPDATE leads SET answers=$2 WHERE id=$1', [r.id, JSON.stringify(a)]);
+  }
   // notifications whose reason is already gone (replied, task done, lead closed) stop counting
   await q(`UPDATE notifs n SET read=true FROM leads l WHERE n.lead_id=l.id AND NOT n.read AND (
       (n.kind='sla' AND l.last_msg_dir IS DISTINCT FROM 'in')

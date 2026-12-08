@@ -77,6 +77,7 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
     ad: data.ad || null,
     form: data.form || null,
     cf: data.cf || {},
+    answers: data.answers || {},
   };
   let agentId = data.agentId || null;
   let why = data.agentId ? 'رقم الواتساب بتاعه' : '';
@@ -90,11 +91,11 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
     }
   }
   const row = await one(
-    `INSERT INTO leads(name,phone,email,src,campaign,adset,ad,form,fb_lead_id,cf,agent_id,first_agent,created_at)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,COALESCE($12,now()))
+    `INSERT INTO leads(name,phone,email,src,campaign,adset,ad,form,fb_lead_id,cf,agent_id,first_agent,created_at,answers)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,COALESCE($12,now()),$13)
      ON CONFLICT (fb_lead_id) DO NOTHING RETURNING *`,
     [lead.name, lead.phone, lead.email, lead.src, lead.campaign, lead.adset, lead.ad, lead.form,
-      data.fb_lead_id || null, JSON.stringify(lead.cf), agentId, data.createdAt || null]
+      data.fb_lead_id || null, JSON.stringify(lead.cf), agentId, data.createdAt || null, JSON.stringify(lead.answers)]
   );
   if (!row) return null; // duplicate fb lead
   const srcName = { fb: 'فورم فيسبوك', wa: 'واتساب', manual: 'إدخال يدوي' }[row.src] || row.src;
@@ -119,7 +120,7 @@ export async function createLead(data, { by = null, distribute = true } = {}) {
 
 export const leadSummarySQL = `
   SELECT l.id,l.name,l.phone,l.email,l.src,l.campaign,l.adset,l.ad,l.form,l.stage,l.agent_id,l.value::float AS value,l.tags,l.cf,
-    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.last_call_at,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
+    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.last_call_at,l.answers,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,
     (SELECT json_build_object('id',t.id,'text',t.text,'due',t.due_at,'assignee',t.assignee) FROM tasks t
       WHERE t.lead_id=l.id AND NOT t.done ORDER BY t.due_at LIMIT 1) AS next_task
   FROM leads l`;

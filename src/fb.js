@@ -34,6 +34,7 @@ function mapLead(raw, formName, fields) {
     name, phone, email, cf, src: 'fb', fb_lead_id: raw.id,
     campaign: raw.campaign_name || null, adset: raw.adset_name || null, ad: raw.ad_name || null, form: formName || raw.form_id,
     createdAt: raw.created_time ? new Date(raw.created_time) : null,
+    answers: Object.fromEntries(Object.entries(data).filter(([k]) => !used.has(k) || !['full_name', 'first_name', 'last_name', 'phone_number', 'phone', 'email'].includes(k))),
     firstMessage: 'بيانات فورم فيسبوك\n' + lines.join('\n'),
   };
 }
