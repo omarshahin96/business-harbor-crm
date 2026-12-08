@@ -7,7 +7,7 @@ import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers,
   isJidGroup, isJidBroadcast, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser,
 } from '@whiskeysockets/baileys';
-import { q, one, all, getSettings, findLeadByPhone, log } from './db.js';
+import { q, one, all, getSettings, findLeadByPhone, log, normPhone } from './db.js';
 import { createLead, notify, resolveNotifs } from './leads.js';
 import { emit, emitLead } from './bus.js';
 
@@ -107,6 +107,71 @@ async function handleMessage(uid, sock, m, type = 'notify') {
       (u) => (cur.agent_id ? u.id === cur.agent_id : u.role === 'admin') || (isNew && u.role === 'admin'));
   }
   emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [lead.id]));
+  enrich(sock, lead.id, { phone, pushName: fromMe ? null : m.pushName, jid }).catch((e) => console.error('wa enrich', e.message));
+}
+
+// ---------- filling in the lead from WhatsApp: number, name, business-account details ----------
+const PLACEHOLDER = (l) => !l.name || ['عميل واتساب', 'بدون اسم'].includes(l.name) || /^\+?\d[\d\s-]{5,}$/.test(l.name);
+const probed = new Set(); // leads whose WhatsApp profile we already looked up this run
+
+// a hidden-number lead (chat id only) whose number is now known: fill it in, or fold it into the lead that already has that number
+async function attachPhone(jid, phone) {
+  phone = normPhone(phone);
+  if (phone.length < 7) return;
+  const rows = await all("SELECT * FROM leads WHERE wa_jid=$1 AND coalesce(phone,'')=''", [jid]);
+  for (const l of rows) {
+    const other = await findLeadByPhone(phone);
+    if (other && other.id !== l.id) {
+      // same client already exists (e.g. from a Facebook form): move the chat history there, keep one card
+      await q('UPDATE messages SET lead_id=$2 WHERE lead_id=$1', [l.id, other.id]);
+      await q('UPDATE tasks SET lead_id=$2 WHERE lead_id=$1', [l.id, other.id]);
+      await q('UPDATE activity SET lead_id=$2 WHERE lead_id=$1', [l.id, other.id]);
+      await q('UPDATE notifs SET lead_id=$2 WHERE lead_id=$1', [l.id, other.id]);
+      await q('UPDATE wa_chats SET lead_id=$2 WHERE lead_id=$1', [l.id, other.id]);
+      await q(`UPDATE leads SET wa_jid=COALESCE(wa_jid,$2), wa_user=COALESCE(wa_user,$3), unread=unread+$4,
+        last_msg_at=GREATEST(last_msg_at,$5), last_in_at=GREATEST(last_in_at,$6), last_out_at=GREATEST(last_out_at,$7),
+        last_msg_text=CASE WHEN $5 >= coalesce(last_msg_at,'epoch') THEN $8 ELSE last_msg_text END,
+        last_msg_dir=CASE WHEN $5 >= coalesce(last_msg_at,'epoch') THEN $9 ELSE last_msg_dir END WHERE id=$1`,
+      [other.id, jid, l.wa_user, l.unread || 0, l.last_msg_at, l.last_in_at, l.last_out_at, l.last_msg_text, l.last_msg_dir]);
+      await q('DELETE FROM leads WHERE id=$1', [l.id]);
+      await log(other.id, `دُمجت محادثة واتساب مع هذا العميل بعد ظهور رقمه (+${phone})`);
+      emitLead(l); emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [other.id]));
+      console.log('wa merged lid lead', l.id, 'into', other.id);
+    } else {
+      await q(`UPDATE leads SET phone=$2, name=CASE WHEN $3 THEN '+'||$2 ELSE name END WHERE id=$1`, [l.id, phone, l.name === 'عميل واتساب']);
+      await log(l.id, `أُضيف رقم الهاتف من واتساب: +${phone}`);
+      emitLead(l);
+      console.log('wa phone filled', l.id);
+    }
+  }
+}
+
+async function enrich(sock, leadId, { phone, pushName, jid }) {
+  let l = await one('SELECT * FROM leads WHERE id=$1', [leadId]);
+  if (!l) return;
+  if (phone && !l.phone && jid) { await attachPhone(jid, phone); l = await one('SELECT * FROM leads WHERE id=$1', [leadId]); if (!l) return; }
+  const sets = {};
+  if (pushName && PLACEHOLDER(l) && pushName.trim()) sets.name = pushName.trim().slice(0, 120);
+  // business accounts publish an email, website, address and description: copy what the lead is missing (once per run)
+  if (!probed.has(leadId) && sock && jid) {
+    probed.add(leadId);
+    try {
+      const b = await Promise.race([sock.getBusinessProfile(jid), new Promise((r) => setTimeout(r, 8000))]);
+      if (b && (b.description || b.email || b.website?.length || b.address)) {
+        if (b.email && !l.email) sets.email = String(b.email).slice(0, 200);
+        if (!(l.cf || {})._wa_biz) {
+          await q("UPDATE leads SET cf = cf || '{\"_wa_biz\": true}'::jsonb WHERE id=$1", [leadId]);
+          await log(leadId, ['حساب واتساب للأعمال', b.category, b.description, b.email, (b.website || []).join(' '), b.address].filter(Boolean).join(' · ').slice(0, 900));
+        }
+      }
+    } catch { /* not a business account, or WhatsApp refused */ }
+  }
+  const keys = Object.keys(sets);
+  if (keys.length) {
+    await q(`UPDATE leads SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} WHERE id=$1`, [leadId, ...keys.map((k) => sets[k])]);
+    if (sets.name) await log(leadId, `الاسم من واتساب: ${sets.name}`);
+    emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [leadId]));
+  }
 }
 
 // ---------- old chats (WhatsApp sends them once, right after linking) ----------
@@ -271,6 +336,10 @@ export async function start(uid) {
       setTimeout(() => { if (sessions.get(uid) === sess) { sess.status = 'reconnecting'; sessions.delete(uid); start(uid).catch(console.error); } }, wait);
     }
   });
+  sock.ev.on('lid-mapping.update', (x) => { const list = Array.isArray(x) ? x : [x]; for (const { lid, pn } of list) if (lid && pn) attachPhone(lid, pn.split('@')[0].split(':')[0]).catch(() => {}); });
+  const onContacts = (cs) => { for (const c of cs || []) { const lid = c.lid || (c.id?.endsWith('@lid') ? c.id : null); const pn = c.phoneNumber || (c.id?.endsWith('@s.whatsapp.net') ? c.id : null); if (lid && pn) attachPhone(lid, pn.split('@')[0].split(':')[0]).catch(() => {}); } };
+  sock.ev.on('contacts.upsert', onContacts);
+  sock.ev.on('contacts.update', onContacts);
   sock.ev.on('messaging-history.set', (h) => ingestHistory(uid, h, sock).catch((e) => console.error('wa history', e)));
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
@@ -318,3 +387,4 @@ export function bootAll() {
 }
 
 export const isOpen = (uid) => sessions.get(uid)?.status === 'open';
+export const __test = { attachPhone, enrich };

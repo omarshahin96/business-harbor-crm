@@ -1263,6 +1263,8 @@ const I18N_EN = {
 "وصلت إلى الحد الأقصى": "Limit reached"
 };
 const I18N_EXTRA = {
+  'أُضيف رقم الهاتف من واتساب': 'Phone number added from WhatsApp', 'الاسم من واتساب': 'Name from WhatsApp', 'حساب واتساب للأعمال': 'WhatsApp Business account',
+  'دُمجت محادثة واتساب مع هذا العميل بعد ظهور رقمه': 'WhatsApp chat merged into this lead once the number was revealed',
   'شعار الشركة': 'Company logo', 'يظهر في القائمة الجانبية وشاشة الدخول وأيقونة المتصفح': 'Shown in the side menu, the login screen and the browser tab icon',
   'ارفع الشعار الكامل (PNG أو SVG أو JPG، يُفضَّل بخلفية شفافة)، ويُقصّ الرمز تلقائياً للقائمة المصغّرة': 'Upload the full logo (PNG, SVG or JPG, ideally transparent); the symbol is cropped automatically for the collapsed menu',
   'لا يوجد شعار مرفوع': 'No logo uploaded', 'موضع الرمز في الشعار': 'Symbol position in logo', 'يمين': 'Right', 'يسار': 'Left', 'الشعار كله رمز': 'Whole logo is the symbol',
