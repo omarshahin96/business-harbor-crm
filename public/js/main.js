@@ -6,6 +6,7 @@ let es = null, rT = null;
 
 function renderTop() {
   $('meName').textContent = ME.name; $('meAv').innerHTML = ini(ME.name); $('meAv').style.setProperty('--c', uColor(ME.id)); $('meRole').textContent = isAdmin() ? 'مدير' : 'مندوب مبيعات';
+  document.querySelector('.top .me').onclick = () => pwDialog(false); document.querySelector('.top .me').title = 'حسابي وكلمة المرور';
   document.querySelectorAll('[data-admin]').forEach((a) => (a.style.display = isAdmin() ? '' : 'none'));
   const u = NOTIFS.filter((n) => !n.read).length;
   $('bellN').textContent = u > 99 ? '99+' : u || ''; $('bellN').style.display = u ? '' : 'none';
@@ -56,7 +57,8 @@ $('topNew').onclick = () => newLeadForm();
 // ---------- data ----------
 async function refresh() {
   const b = await api('/api/bootstrap');
-  ME = b.me; PREFS = b.me.prefs || {}; BASE = b.base || location.origin; USERS = b.users; S = b.settings; LEADS = b.leads.map(normL); NOTIFS = b.notifs;
+  ME = b.me; PREFS = b.me.prefs || {};
+  if (ME.must_change && !$('modal').dataset.lock) setTimeout(() => pwDialog(true), 300); BASE = b.base || location.origin; USERS = b.users; S = b.settings; LEADS = b.leads.map(normL); NOTIFS = b.notifs;
   S.lostReasons = S.lostReasons || []; S.junkReasons = S.junkReasons || []; S.fields = S.fields || []; S.tags = S.tags || []; S.routes = S.routes || [];
   FCACHE = null;
   if (LANG === 'en') S.stages.forEach((x) => { if (x.en) DICT[normKey(x.n)] = x.en; });
@@ -85,7 +87,7 @@ function live() {
 }
 
 // ---------- shell ----------
-function showLogin() { ME = null; $('login').hidden = false; $('app').hidden = true; if (openId) closeLead(); closeDialog(); if (es) { es.close(); es = null; } }
+function showLogin() { delete $('modal').dataset.lock; ME = null; $('login').hidden = false; $('app').hidden = true; if (openId) closeLead(); closeDialog(); if (es) { es.close(); es = null; } }
 $('loginF').onsubmit = async (e) => {
   e.preventDefault(); $('loginErr').textContent = '';
   try { await api('/api/login', { method: 'POST', body: { email: $('lE').value.trim(), password: $('lP').value } }); await start(); }
@@ -94,7 +96,7 @@ $('loginF').onsubmit = async (e) => {
 $('logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); showLogin(); };
 $('bell').onclick = (e) => { e.stopPropagation(); $('bellP').classList.toggle('open'); };
 $('scrim').onclick = () => { if ($('fpanel').classList.contains('open')) closeFilter(); else if (openId) closeLead(); };
-$('modal').onclick = (e) => { if (e.target === $('modal')) closeDialog(); };
+$('modal').onclick = (e) => { if (e.target === $('modal') && !$('modal').dataset.lock) closeDialog(); };
 const app = $('app');
 if (LS.get('mini', false)) app.classList.add('mini');
 $('navTog').onclick = () => { app.classList.toggle('mini'); LS.set('mini', app.classList.contains('mini')); };
@@ -110,7 +112,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { e.preventDefault(); $('gq').focus(); return; }
   if (e.key !== 'Escape') return;
-  if ($('modal').classList.contains('open')) { closeDialog(); return; }
+  if ($('modal').classList.contains('open')) { if (!$('modal').dataset.lock) closeDialog(); return; }
   if (lpMenu) { lpMenu = false; drawLead(); return; }
   if (lvMenu) { lvMenu = ''; render(); return; }
   if (IB.fopen) { IB.fopen = false; render(); return; }
@@ -149,4 +151,53 @@ $('langB').textContent = LANG === 'en' ? 'ع' : 'EN';
 $('langB').onclick = () => setLang(LANG === 'en' ? 'ar' : 'en');
 $('langL').textContent = LANG === 'en' ? 'العربية' : 'English';
 $('langL').onclick = () => setLang(LANG === 'en' ? 'ar' : 'en');
-start().catch(() => showLogin());
+if (location.hash.startsWith('#join')) showJoin(); else start().catch(() => showLogin());
+
+// ---------- my account: change password (forced after a temporary password) ----------
+function pwDialog(forced) {
+  dialog(`${dHead(forced ? 'غيّر كلمة المرور المؤقتة' : 'تغيير كلمة المرور', forced ? 'هذه أول مرة تدخل فيها، أو أعاد المدير تعيين كلمة مرورك. اختر كلمة مرور خاصة بك للمتابعة.' : esc(ME.name) + ' · <bdi dir="ltr">' + esc(ME.email) + '</bdi>')}
+<form id="mpF" class="db"><label class="fld"><span>كلمة المرور الحالية</span><input id="mpC" type="password" dir="ltr" autocomplete="current-password" required></label>
+<label class="fld"><span>كلمة المرور الجديدة</span><input id="mpN" type="password" dir="ltr" autocomplete="new-password" minlength="8" required></label>
+<label class="fld"><span>تأكيد كلمة المرور الجديدة</span><input id="mpN2" type="password" dir="ltr" autocomplete="new-password" minlength="8" required></label>
+<p class="sm muted">8 أحرف على الأقل.</p><p class="err" id="mpE" style="color:var(--bad)"></p>
+<div class="row" style="justify-content:flex-end;margin-top:8px">${forced ? `<button type="button" class="btn ghost" id="mpOut">تسجيل الخروج</button>` : `<button type="button" class="btn" id="mpX">إلغاء</button>`}<button class="btn pri">حفظ كلمة المرور</button></div></form>`);
+  if (forced) { $('modal').dataset.lock = '1'; } else delete $('modal').dataset.lock;
+  const x = $('mpX'); if (x) x.onclick = closeDialog;
+  const o = $('mpOut'); if (o) o.onclick = () => { delete $('modal').dataset.lock; $('logout').click(); };
+  $('mpF').onsubmit = async (e) => {
+    e.preventDefault();
+    if ($('mpN').value !== $('mpN2').value) { $('mpE').textContent = 'كلمتا المرور غير متطابقتين'; return; }
+    try {
+      await api('/api/users/' + ME.id, { method: 'PATCH', body: { current: $('mpC').value, password: $('mpN').value } });
+      ME.must_change = false; delete $('modal').dataset.lock; closeDialog(); toast('تم تغيير كلمة المرور');
+    } catch (err) { $('mpE').textContent = err.message; }
+  };
+}
+
+// ---------- sign up with an invite link ----------
+async function showJoin() {
+  const t = new URLSearchParams(location.hash.split('?')[1] || '').get('t') || '';
+  $('login').hidden = false; $('app').hidden = true;
+  const f = $('loginF'), keep = f.innerHTML;
+  const back = () => { f.innerHTML = keep; history.replaceState(null, '', location.pathname); location.reload(); };
+  let inv;
+  try { inv = await api('/api/join/' + encodeURIComponent(t)); }
+  catch (e) { f.innerHTML = keep; $('loginErr').textContent = e.message; f.onsubmit = null; history.replaceState(null, '', location.pathname); setTimeout(() => location.reload(), 6000); return; }
+  const brand = f.querySelector('.brand')?.outerHTML || '';
+  f.innerHTML = `${brand}<h3 style="margin:4px 0 2px;text-align:center">انضم إلى فريق مرسى الأعمال</h3><p class="sm muted" style="text-align:center;margin-bottom:10px">${inv.role === 'admin' ? 'حساب مدير' : 'حساب مندوب مبيعات'}${inv.note ? ' · ' + esc(inv.note) : ''}</p>
+<input id="jN" placeholder="اسمك" autocomplete="name" required maxlength="80" dir="auto">
+<input id="jE" type="email" dir="ltr" placeholder="البريد الإلكتروني" autocomplete="username" required>
+<input id="jP" type="password" dir="ltr" placeholder="كلمة المرور (8 أحرف على الأقل)" autocomplete="new-password" minlength="8" required>
+<input id="jP2" type="password" dir="ltr" placeholder="تأكيد كلمة المرور" autocomplete="new-password" minlength="8" required>
+<p class="err" id="jErr"></p><button class="btn pri">إنشاء الحساب</button><button type="button" class="btn ghost sm" id="jLogin">لدي حساب بالفعل</button>`;
+  $('jLogin').onclick = back;
+  f.onsubmit = async (e) => {
+    e.preventDefault(); $('jErr').textContent = '';
+    if ($('jP').value !== $('jP2').value) { $('jErr').textContent = 'كلمتا المرور غير متطابقتين'; return; }
+    try {
+      await api('/api/join', { method: 'POST', body: { token: t, name: $('jN').value.trim(), email: $('jE').value.trim(), password: $('jP').value, lang: inv.lang } });
+      history.replaceState(null, '', location.pathname + '#integrations');
+      location.reload();
+    } catch (err) { $('jErr').textContent = err.message; }
+  };
+}

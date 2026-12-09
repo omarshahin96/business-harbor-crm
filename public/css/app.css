@@ -620,3 +620,6 @@ nav.side .brand.img{background:#fff;border-radius:12px;padding:8px 10px;margin:0
   .rpage table{font-size:11px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+.ivnew{margin-top:10px;background:#eef6f0;border:1px solid #cfe6d6;border-radius:10px;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ivnew bdi{overflow-wrap:anywhere}

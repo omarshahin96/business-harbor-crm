@@ -62,6 +62,10 @@ export async function migrate() {
     by_user int, wa_id text, wa_user int, created_at timestamptz DEFAULT now());
   CREATE UNIQUE INDEX IF NOT EXISTS messages_wa ON messages(wa_user, wa_id) WHERE wa_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS messages_lead ON messages(lead_id, created_at);
+  CREATE TABLE IF NOT EXISTS invites(
+    token text PRIMARY KEY, role text NOT NULL DEFAULT 'agent', lang text NOT NULL DEFAULT 'ar', note text,
+    created_by int, created_at timestamptz DEFAULT now(), expires_at timestamptz NOT NULL,
+    used_by int, used_at timestamptz);
   CREATE TABLE IF NOT EXISTS saved_reports(
     id serial PRIMARY KEY, name text NOT NULL, note text, meta jsonb NOT NULL DEFAULT '{}', data jsonb NOT NULL DEFAULT '{}',
     created_by int, created_at timestamptz DEFAULT now());
@@ -97,6 +101,7 @@ export async function migrate() {
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS media text;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS mtype text;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS prefs jsonb NOT NULL DEFAULT '{}';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change boolean NOT NULL DEFAULT false;
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'followup';
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS priority text NOT NULL DEFAULT 'normal';
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS descr text NOT NULL DEFAULT '';

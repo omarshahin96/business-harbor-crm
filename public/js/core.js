@@ -74,7 +74,7 @@ const lastAct = (l) => Math.max(T(l.last_msg_at), T(l.created_at), T(l.last_call
 const fmtNote = (x) => { let h = esc(x); USERS.forEach((u) => { const n = esc(u.name); h = h.split('@' + n).join(`<span class="mn">@${n}</span>`); }); return h; };
 const waLink = (p) => (p ? `https://wa.me/${String(p).replace(/\D/g, '')}` : null);
 const cfList = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[،,]\s*/).filter(Boolean));
-const copy = (t) => navigator.clipboard?.writeText(t).then(() => toast('تم النسخ'));
+const copy = (t) => (navigator.clipboard ? navigator.clipboard.writeText(t).then(() => toast('تم النسخ')) : Promise.reject()).catch(() => toast('لم يتم النسخ تلقائياً، انسخ الرابط يدوياً', 'bad'));
 const delta = (cur, prev, inverse) => {
   if (prev == null || (!cur && !prev)) return '<span class="delta eq">—</span>';
   if (!prev) return `<span class="delta up">${LANG === 'en' ? 'New' : 'جديد'}</span>`;

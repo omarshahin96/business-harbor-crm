@@ -31,7 +31,7 @@ function readToken(t) {
   return d.exp > Date.now() ? d.uid : null;
 }
 const cookie = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((x) => x[0]));
-const pubUser = (u) => u && { id: u.id, name: u.name, email: u.email, role: u.role, active: u.active, in_pool: u.in_pool, weight: u.weight, lang: u.lang };
+const pubUser = (u) => u && { id: u.id, name: u.name, email: u.email, role: u.role, active: u.active, in_pool: u.in_pool, weight: u.weight, lang: u.lang, must_change: !!u.must_change };
 const baseUrl = (req) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
 
 async function auth(req, res, next) {
@@ -47,6 +47,31 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => { console.error(e);
 app.post('/api/login', wrap(async (req, res) => {
   const u = await one('SELECT * FROM users WHERE lower(email)=lower($1) AND active', [String(req.body.email || '').trim()]);
   if (!u || !(await bcrypt.compare(String(req.body.password || ''), u.pass))) return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' });
+  res.setHeader('Set-Cookie', `sid=${makeToken(u.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${req.secure ? '; Secure' : ''}`);
+  res.json({ user: pubUser(u) });
+}));
+// ---------- invite links: a manager creates a one-time link, the person signs up with it ----------
+const inviteOk = (t) => one("SELECT * FROM invites WHERE token=$1 AND used_by IS NULL AND expires_at > now()", [String(t || '')]);
+app.get('/api/join/:token', wrap(async (req, res) => {
+  const inv = await inviteOk(req.params.token);
+  if (!inv) return res.status(410).json({ error: 'رابط الدعوة غير صالح أو انتهت صلاحيته أو استُخدم من قبل. اطلب رابطاً جديداً من المدير.' });
+  res.json({ role: inv.role, lang: inv.lang, note: inv.note, expires_at: inv.expires_at });
+}));
+app.post('/api/join', wrap(async (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 80), email = String(b.email || '').trim().toLowerCase(), pw = String(b.password || '');
+  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'اكتب الاسم والبريد الإلكتروني بشكل صحيح' });
+  if (pw.length < 8) return res.status(400).json({ error: 'كلمة المرور 8 أحرف على الأقل' });
+  const inv = await inviteOk(b.token);
+  if (!inv) return res.status(410).json({ error: 'رابط الدعوة غير صالح أو انتهت صلاحيته أو استُخدم من قبل. اطلب رابطاً جديداً من المدير.' });
+  if (await one('SELECT 1 FROM users WHERE lower(email)=$1', [email])) return res.status(400).json({ error: 'هذا البريد الإلكتروني مسجّل بالفعل. سجّل الدخول به، أو اطلب من المدير إعادة تعيين كلمة المرور.' });
+  const u = await one('INSERT INTO users(name,email,pass,role,in_pool,lang,must_change) VALUES($1,$2,$3,$4,$5,$6,false) RETURNING *',
+    [name, email, await bcrypt.hash(pw, 10), inv.role === 'admin' ? 'admin' : 'agent', inv.role !== 'admin', b.lang || inv.lang || 'ar']);
+  // one use only: claim it atomically, undo the account if someone used the link a moment earlier
+  const claimed = await one('UPDATE invites SET used_by=$2, used_at=now() WHERE token=$1 AND used_by IS NULL RETURNING token', [inv.token, u.id]);
+  if (!claimed) { await q('DELETE FROM users WHERE id=$1', [u.id]); return res.status(410).json({ error: 'استُخدم رابط الدعوة للتو. اطلب رابطاً جديداً من المدير.' }); }
+  for (const a of await all("SELECT id FROM users WHERE role='admin' AND active AND id<>$1", [u.id])) await notify(a.id, 'team', `انضم ${name} إلى الفريق (${u.role === 'admin' ? 'مدير' : 'مندوب مبيعات'}) عبر رابط دعوة`);
+  emit('settings', {}, () => true);
   res.setHeader('Set-Cookie', `sid=${makeToken(u.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${req.secure ? '; Secure' : ''}`);
   res.json({ user: pubUser(u) });
 }));
@@ -427,7 +452,7 @@ app.put('/api/settings', admin, wrap(async (req, res) => {
 app.post('/api/users', admin, wrap(async (req, res) => {
   const b = req.body;
   if (!b.name || !b.email || !b.password || String(b.password).length < 8) return res.status(400).json({ error: 'الاسم والبريد الإلكتروني وكلمة مرور من 8 أحرف على الأقل' });
-  const u = await one('INSERT INTO users(name,email,pass,role,in_pool,lang) VALUES($1,lower($2),$3,$4,$5,$6) RETURNING *',
+  const u = await one('INSERT INTO users(name,email,pass,role,in_pool,lang,must_change) VALUES($1,lower($2),$3,$4,$5,$6,true) RETURNING *',
     [b.name, b.email.trim(), await bcrypt.hash(b.password, 10), b.role === 'admin' ? 'admin' : 'agent', b.role !== 'admin', b.lang || 'ar']).catch((e) => {
     if (e.code === '23505') throw Object.assign(new Error('هذا البريد الإلكتروني مستخدم'), { status: 400 }); throw e; });
   emit('settings', {}, () => true);
@@ -445,11 +470,29 @@ app.patch('/api/users/:id', wrap(async (req, res) => {
   }
   if (b.password) {
     if (String(b.password).length < 8) return res.status(400).json({ error: 'كلمة المرور 8 أحرف على الأقل' });
-    await q('UPDATE users SET pass=$2 WHERE id=$1', [id, await bcrypt.hash(b.password, 10)]);
+    const self = id === req.user.id;
+    if (self) {
+      const me = await one('SELECT pass FROM users WHERE id=$1', [id]);
+      if (!(await bcrypt.compare(String(b.current || ''), me.pass))) return res.status(400).json({ error: 'كلمة المرور الحالية غير صحيحة' });
+      if (await bcrypt.compare(String(b.password), me.pass)) return res.status(400).json({ error: 'اختر كلمة مرور مختلفة عن الحالية' });
+    }
+    await q('UPDATE users SET pass=$2, must_change=$3 WHERE id=$1', [id, await bcrypt.hash(b.password, 10), !self]);
+    console.log('password', self ? 'changed by user' : 'reset by admin', id);
   }
   emit('settings', {}, () => true);
   res.json({ ok: true });
 }));
+
+app.get('/api/invites', wrap(async (req, res) => { adminOnly(req); res.json(await all("SELECT i.*, u.name AS used_name FROM invites i LEFT JOIN users u ON u.id=i.used_by WHERE i.used_by IS NULL AND i.expires_at > now() OR i.used_at > now() - interval '14 days' ORDER BY i.created_at DESC LIMIT 100")); }));
+app.post('/api/invites', wrap(async (req, res) => {
+  adminOnly(req);
+  const b = req.body || {};
+  const days = Math.min(30, Math.max(1, +b.days || 7));
+  const r = await one(`INSERT INTO invites(token,role,lang,note,created_by,expires_at) VALUES($1,$2,$3,$4,$5, now() + ($6 || ' days')::interval) RETURNING *`,
+    [crypto.randomBytes(18).toString('base64url'), b.role === 'admin' ? 'admin' : 'agent', ['ar', 'tr', 'en'].includes(b.lang) ? b.lang : 'ar', String(b.note || '').slice(0, 80), req.user.id, String(days)]);
+  res.json({ ...r, url: `${baseUrl(req)}/#join?t=${r.token}` });
+}));
+app.delete('/api/invites/:token', wrap(async (req, res) => { adminOnly(req); await q('DELETE FROM invites WHERE token=$1 AND used_by IS NULL', [req.params.token]); res.json({ ok: true }); }));
 
 // ---------- saved reports (managers): a frozen copy of the report at the moment it was saved ----------
 const adminOnly = (req) => { if (req.user.role !== 'admin') throw Object.assign(new Error('للمدير فقط'), { status: 403 }); };
