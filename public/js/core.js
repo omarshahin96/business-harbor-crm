@@ -4,6 +4,8 @@ const LANG = (() => { try { return JSON.parse(localStorage.getItem('bh5.lang')) 
 const LOC = LANG === 'en' ? 'en-GB' : 'ar-EG';
 const MIN = 60000, H = 60 * MIN, D = 24 * H;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// message text: escaped, with web links clickable (they open in a new tab)
+const linkify = (s) => esc(s).replace(/\b((?:https?:\/\/|www\.)[^\s<]+[^\s<.,;:!?)\]'"»،؛])/gi, (u) => `<a class="mlink" href="${/^www\./i.test(u) ? 'https://' + u : u}" target="_blank" rel="noopener noreferrer" dir="ltr">${u}</a>`);
 const T = (x) => (x ? new Date(x).getTime() : 0);
 const SRC = { fb: 'نموذج فيسبوك', wa: 'واتساب', manual: 'يدوي', api: 'API / الموقع' };
 const SRCT = { fb: 'pri', wa: 'good', manual: '', api: 'sec' };

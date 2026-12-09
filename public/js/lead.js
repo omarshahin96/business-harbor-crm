@@ -125,6 +125,12 @@ ${l.escalated && !isClosed(l) ? `<div class="escbar">${ico('flag', 's')}<b>3 م�
 ${tabBody(l, 'l')}</div></div>`;
   bindLead(el, l);
 }
+const MSYNC = new Set();
+function mediaSync(l) {
+  if (MSYNC.has(l.id) || !(l.messages || []).some((m) => (m.dir === 'in' || m.dir === 'out') && !m.media && !m.lazy && /^\[(رسالة صوتية|صورة|فيديو|ملف|ملصق)\]/.test(m.body || ''))) return;
+  MSYNC.add(l.id);
+  api(`/api/leads/${l.id}/wa-media-sync`, { method: 'POST' }).then((r) => { if (r?.requested) setTimeout(() => { reloadOpen(); }, 12000); }).catch(() => {});
+}
 
 async function waRefresh(l) {
   toast('جارٍ تحديث بيانات واتساب…');
@@ -167,8 +173,8 @@ function noteHTML(m) {
 }
 function msgHTML(m) {
   if (m.dir === 'nt') return noteHTML(m);
-  if (m.dir === 'sys') return `<div class="msg sys" dir="auto">${esc(m.body)}<time>${dt(m.created_at)}</time></div>`;
-  return `<div class="msg ${m.dir}${m.media ? ' hasm' : ''}" dir="auto">${m.media ? mediaHTML(m) : esc(m.body)}<time>${hm(T(m.created_at))}${m.dir === 'out' && m.by_user ? ' · ' + esc(uName(m.by_user)) : ''}</time></div>`;
+  if (m.dir === 'sys') return `<div class="msg sys" dir="auto">${linkify(m.body)}<time>${dt(m.created_at)}</time></div>`;
+  return `<div class="msg ${m.dir}${m.media || m.lazy ? ' hasm' : ''}" dir="auto">${m.media || m.lazy ? mediaHTML(m) : linkify(m.body)}<time>${hm(T(m.created_at))}${m.dir === 'out' && m.by_user ? ' · ' + esc(uName(m.by_user)) : ''}</time></div>`;
 }
 function evtHTML(a) {
   if (a.text.startsWith('اتصال:')) { const no = a.text.includes('لم يردّ') || a.text.includes('مردش'); return `<div class="callc${no ? ' no' : ''}"><span class="ic">${ico('phone', 's')}</span><div><b>${esc(a.text.replace('اتصال: ', ''))}</b><div class="xs muted">${a.user_id ? esc(uName(a.user_id)) + ' · ' : ''}${dt(a.created_at)}</div></div></div>`; }
@@ -199,6 +205,7 @@ function tasksTab(l, p) {
 <button class="btn" id="${p}AddT" style="align-self:flex-start">${ico('plus', 's')}مهمة جديدة</button></div>`;
 }
 function tabBody(l, p) {
+  setTimeout(() => mediaSync(l), 0);
   if (lpTab === 'tasks') return tasksTab(l, p);
   if (lpTab === 'log') return `<div class="feed plain">${(l.activity || []).slice().reverse().map(evtHTML).join('') || '<div class="empty">لا يوجد سجل</div>'}</div>`;
   if (lpTab === 'notes') { const ns = (l.messages || []).filter((m) => m.dir === 'nt').sort((a, b) => b.pinned - a.pinned || T(b.created_at) - T(a.created_at)); return `<div class="feed plain" id="${p}Feed">${ns.map(noteHTML).join('') || '<div class="empty"><b>لا توجد ملاحظات</b>اكتب ملاحظة للفريق في الأسفل، واستخدم @ لتنبيه أحد الزملاء</div>'}</div>${composer(l, p, ['nt'])}`; }

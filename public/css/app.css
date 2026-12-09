@@ -732,3 +732,5 @@ ol.steps .i{vertical-align:-3px;color:var(--pri)}
   /* long links and codes wrap instead of spilling out */
   code,.kbox,.warnbar ol{overflow-wrap:anywhere;word-break:break-word}
 }
+.msg a.mlink{color:var(--pri);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;word-break:break-all}
+.msg.out a.mlink{color:#1f5f3f}

@@ -8,7 +8,7 @@ import ffmpegPath from 'ffmpeg-static';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers,
   isJidGroup, isJidBroadcast, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser,
-  downloadMediaMessage, USyncQuery, USyncUser,
+  downloadMediaMessage, USyncQuery, USyncUser, BufferJSON,
 } from '@whiskeysockets/baileys';
 import { q, one, all, getSettings, findLeadByPhone, log, normPhone } from './db.js';
 import { createLead, notify, resolveNotifs } from './leads.js';
@@ -79,6 +79,40 @@ async function saveMedia(uid, sock, m) {
     fs.writeFileSync(path.join(MEDIA_DIR, name), buf);
     return { media: name, mtype: md.type };
   } catch (e) { console.log('wa media failed', md.type, e.message); return null; }
+}
+
+// old chats: keep a small reference to each voice note / image instead of downloading thousands up front;
+// the file is fetched from WhatsApp the first time someone opens it in the CRM
+const rawOf = (m) => { const md = mediaOf(m); if (!md) return null; const r = JSON.stringify({ key: m.key, message: md.inner.message }, BufferJSON.replacer); return r.length < 60000 ? r : null; };
+export async function fetchMedia(row) {
+  const s = sessions.get(row.wa_user);
+  if (!row.wa_raw || s?.status !== 'open') return null;
+  let m; try { m = JSON.parse(row.wa_raw, BufferJSON.reviver); } catch { return null; }
+  const r = await saveMedia(row.wa_user, s.sock, m);
+  if (r) await q('UPDATE messages SET media=$2, mtype=$3 WHERE id=$1', [row.id, r.media, r.mtype]);
+  return r;
+}
+// chats imported before media references were kept: ask the phone to send that chat's history again
+const mediaAsked = new Map();
+const MEDIA_PH = "body ~ '^\\[(رسالة صوتية|صورة|فيديو|ملف|ملصق)\\]'";
+export async function syncChatMedia(lead) {
+  const s = sessions.get(lead.wa_user);
+  if (s?.status !== 'open' || !s.sock.fetchMessageHistory) return { ok: false, reason: 'offline' };
+  if (Date.now() - (mediaAsked.get(lead.id) || 0) < 120000) return { ok: true, waiting: true };
+  const ph = await one(`SELECT wa_id, created_at FROM messages WHERE lead_id=$1 AND wa_user=$2 AND media IS NULL AND wa_raw IS NULL AND wa_id IS NOT NULL AND ${MEDIA_PH} ORDER BY created_at DESC LIMIT 1`, [lead.id, lead.wa_user]);
+  if (!ph) return { ok: true, none: true };
+  // the request returns messages older than the one named, so name the message just after the newest missing one
+  const anchor = (await one(`SELECT wa_id, dir, created_at FROM messages WHERE lead_id=$1 AND wa_user=$2 AND wa_id IS NOT NULL AND dir IN ('in','out') AND created_at > $3 ORDER BY created_at LIMIT 1`, [lead.id, lead.wa_user, ph.created_at]))
+    || { wa_id: ph.wa_id, dir: 'in', created_at: ph.created_at };
+  const h = await one('SELECT jid, from_me FROM wa_hist WHERE uid=$1 AND wa_id=$2', [lead.wa_user, anchor.wa_id]);
+  const jid = h?.jid || lead.wa_jid;
+  if (!jid) return { ok: false, reason: 'nojid' };
+  mediaAsked.set(lead.id, Date.now());
+  try {
+    await s.sock.fetchMessageHistory(50, { remoteJid: jid, id: anchor.wa_id, fromMe: h ? h.from_me : anchor.dir === 'out' }, new Date(anchor.created_at).getTime());
+    console.log('wa media history requested', lead.id);
+    return { ok: true, requested: true };
+  } catch (e) { console.log('wa media history failed', e.message); return { ok: false, reason: 'failed' }; }
 }
 
 const UNAMES = new Map(); // message id -> sender's WhatsApp username (from the raw envelope)
@@ -329,7 +363,7 @@ export async function ingestHistory(uid, { chats = [], contacts = [], messages =
     return t;
   };
   for (const c of chats) if (!skipJid(c.id)) await note(c.id, null, c.name);
-  let saved = 0;
+  let saved = 0; const mediaLeads = new Set();
   for (const m of messages) {
     const jid = m.key?.remoteJid;
     if (skipJid(jid) || !m.key.id) continue;
@@ -338,8 +372,13 @@ export async function ingestHistory(uid, { chats = [], contacts = [], messages =
     await note(jid, m.key, m.key.fromMe ? null : m.pushName);
     const ts = new Date((Number(m.messageTimestamp) || 0) * 1000);
     if (!+ts) continue;
-    const r = await q('INSERT INTO wa_hist(uid,jid,wa_id,from_me,body,ts) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING', [uid, jid, m.key.id, !!m.key.fromMe, body, ts]);
-    saved += r.rowCount;
+    const raw = rawOf(m), mt = raw ? mediaOf(m).type : null;
+    const r = await one(`INSERT INTO wa_hist(uid,jid,wa_id,from_me,body,ts,mtype,raw) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT (uid, wa_id) DO UPDATE SET raw=COALESCE(wa_hist.raw, EXCLUDED.raw), mtype=COALESCE(wa_hist.mtype, EXCLUDED.mtype) RETURNING (xmax = 0) AS ins`,
+    [uid, jid, m.key.id, !!m.key.fromMe, body, ts, mt, raw]);
+    if (r?.ins) saved++;
+    // the same message already sits in a lead's chat without its file: give it the reference
+    if (raw) for (const x of await all('UPDATE messages SET wa_raw=$3, mtype=COALESCE(mtype,$4) WHERE wa_id=$1 AND wa_user=$2 AND media IS NULL AND wa_raw IS NULL RETURNING lead_id', [m.key.id, uid, raw, mt])) mediaLeads.add(x.lead_id);
   }
   for (const [jid, t] of touched) {
     const last = await one('SELECT body, from_me, ts, (SELECT count(*) FROM wa_hist WHERE uid=$1 AND jid=$2)::int n FROM wa_hist WHERE uid=$1 AND jid=$2 ORDER BY ts DESC LIMIT 1', [uid, jid]);
@@ -351,6 +390,8 @@ export async function ingestHistory(uid, { chats = [], contacts = [], messages =
   }
   // chats that belong to leads already in the CRM: add the old messages to them straight away
   const linked = await autoLinkHistory(uid);
+  for (const id of mediaLeads) { const l = await one('SELECT id, agent_id FROM leads WHERE id=$1', [id]); if (l) emitLead(l); }
+  if (mediaLeads.size) console.log('wa media refs', uid, 'leads', mediaLeads.size);
   if (saved || touched.size) console.log('wa history', uid, 'messages', saved, 'chats', touched.size, 'linked', linked);
   if (saved) emit('wahist', { uid }, (u) => u.role === 'admin' || u.id === uid);
   return { saved, chats: touched.size, linked };
@@ -367,8 +408,8 @@ async function autoLinkHistory(uid) {
 }
 
 async function moveHistory(uid, jid, leadId) {
-  await q(`INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at)
-    SELECT $3, CASE WHEN from_me THEN 'out' ELSE 'in' END, body, wa_id, uid, ts FROM wa_hist WHERE uid=$1 AND jid=$2 ON CONFLICT DO NOTHING`, [uid, jid, leadId]);
+  await q(`INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at,mtype,wa_raw)
+    SELECT $3, CASE WHEN from_me THEN 'out' ELSE 'in' END, body, wa_id, uid, ts, mtype, raw FROM wa_hist WHERE uid=$1 AND jid=$2 ON CONFLICT DO NOTHING`, [uid, jid, leadId]);
   await q('UPDATE wa_chats SET lead_id=$3 WHERE uid=$1 AND jid=$2', [uid, jid, leadId]);
   // keep the lead's "last message" in step, without raising unread counts for old messages
   await q(`UPDATE leads l SET last_msg_at=m.created_at, last_msg_text=left(m.body,300), last_msg_dir=m.dir,

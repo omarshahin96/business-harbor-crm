@@ -128,7 +128,7 @@ app.get('/api/leads/:id', wrap(async (req, res) => {
   const l = await getLead(req);
   if (l.unread && l.agent_id === req.user.id) { await q('UPDATE leads SET unread=0 WHERE id=$1', [l.id]); l.unread = 0; emitLead(l); }
   const [messages, tasks, activity] = await Promise.all([
-    all('SELECT id,dir,body,by_user,created_at,pinned,edited_at,media,mtype FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
+    all('SELECT id,dir,body,by_user,created_at,pinned,edited_at,media,mtype,(wa_raw IS NOT NULL) AS lazy FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
     all('SELECT * FROM tasks WHERE lead_id=$1 ORDER BY done, due_at', [l.id]),
     all('SELECT * FROM activity WHERE lead_id=$1 ORDER BY id DESC LIMIT 200', [l.id]),
   ]);
@@ -142,13 +142,16 @@ app.get('/api/leads/:id/photo', wrap(async (req, res) => {
   sendFile(res, path.join(wa.PIC_DIR, `${l.id}.jpg`), 'jpg');
 }));
 app.get('/api/media/:mid', wrap(async (req, res) => {
-  const m = await one('SELECT lead_id, media FROM messages WHERE id=$1', [req.params.mid]);
-  if (!m?.media) return res.status(404).end();
+  const m = await one('SELECT id, lead_id, media, mtype, wa_raw, wa_user FROM messages WHERE id=$1', [req.params.mid]);
+  if (!m) return res.status(404).end();
   req.params.id = m.lead_id; await getLead(req);
+  if (!m.media) { const r = await wa.fetchMedia(m).catch(() => null); if (!r) return res.status(404).end(); m.media = r.media; } // an old chat's file: fetched now
   const ext = path.extname(m.media).slice(1);
   if (req.query.dl) res.attachment(m.media);
   sendFile(res, path.join(wa.MEDIA_DIR, path.basename(m.media)), ext);
 }));
+// old chat imported without its voice notes / images: ask WhatsApp for that chat again, with the files
+app.post('/api/leads/:id/wa-media-sync', wrap(async (req, res) => { const l = await getLead(req); res.json(await wa.syncChatMedia(l)); }));
 // a number the client typed in the chat: confirm it as their number (fills it, or merges into the lead that has it), or dismiss it
 app.post('/api/leads/:id/pn-suggest', wrap(async (req, res) => {
   const l = await getLead(req);

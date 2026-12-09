@@ -126,7 +126,10 @@ export async function migrate() {
     CREATE TABLE IF NOT EXISTS wa_hist(
       uid int NOT NULL, jid text NOT NULL, wa_id text NOT NULL, from_me boolean NOT NULL, body text NOT NULL, ts timestamptz NOT NULL,
       PRIMARY KEY(uid, wa_id));
-    CREATE INDEX IF NOT EXISTS wa_hist_chat ON wa_hist(uid, jid, ts);`);
+    CREATE INDEX IF NOT EXISTS wa_hist_chat ON wa_hist(uid, jid, ts);
+    ALTER TABLE wa_hist ADD COLUMN IF NOT EXISTS mtype text;
+    ALTER TABLE wa_hist ADD COLUMN IF NOT EXISTS raw text;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS wa_raw text;`);
   // website + address fields (filled automatically from WhatsApp Business profiles); added once, so deleting them sticks
   if (!(await one("SELECT 1 FROM settings WHERE key='mig_wafields'"))) {
     const fr = await one("SELECT value FROM settings WHERE key='fields'");
