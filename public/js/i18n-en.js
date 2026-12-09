@@ -1307,4 +1307,9 @@ const I18N_EXTRA = {
   'تحديث بيانات واتساب (الصورة والنبذة)': 'Refresh WhatsApp details (photo, About)', 'جارٍ تحديث بيانات واتساب…': 'Refreshing WhatsApp details…',
   'رقم واتساب غير متصل': 'WhatsApp number is not connected', 'تم التحديث': 'Updated', 'لا توجد صورة أو نبذة ظاهرة لهذا العميل': 'This client shows no photo or About',
   'ملف': 'File', 'صورة': 'Image', 'ملصق': 'Sticker',
+  'إيموجي': 'Emoji', 'إرفاق صور أو ملفات': 'Attach images or files', 'إرفاق': 'Attach', 'تسجيل رسالة صوتية': 'Record a voice note', 'تسجيل صوت': 'Record voice',
+  'جارٍ التسجيل…': 'Recording…', 'إرسال التسجيل': 'Send recording', 'إزالة': 'Remove', 'الحد الأقصى للملف 16 ميجا': 'Max file size is 16 MB',
+  'تم إرسال الملفات': 'Files sent', 'تم الإرسال': 'Sent', 'تعذّر الإرسال': 'Could not send', 'المتصفح لا يدعم التسجيل الصوتي': 'This browser cannot record audio',
+  'اسمح للمتصفح باستخدام الميكروفون': 'Allow the browser to use the microphone', 'جارٍ إرسال الرسالة الصوتية…': 'Sending voice note…', 'تم إرسال الرسالة الصوتية': 'Voice note sent',
+  'جارٍ إرسال الملف…': 'Sending file…', 'رسالة صوتية': 'Voice note', 'فيديو': 'Video',
 };

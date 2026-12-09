@@ -28,6 +28,61 @@ function nextStage(l) {
   return os.slice(i + 1).find((s) => s.id !== 'noans') || stO(firstOf('won'));
 }
 
+// ---------- composer extras: emoji, attachments, voice notes ----------
+const SVG = {
+  smile: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/></svg>',
+  clip: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
+};
+let ATT = [];               // files waiting to be sent
+const REC = { on: false };  // voice recording in progress
+const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const EMOJI = '😀 😂 🙂 😊 😍 🤩 😉 😎 🤔 😅 🙏 👍 👌 👏 🙌 💪 🤝 ✌️ 👋 ❤️ 💙 💜 🔥 ✨ ⭐ 🎉 ✅ ☑️ ❌ ⚠️ 📌 📍 📞 📱 💬 📩 📄 📑 📊 📈 💼 🏢 🏠 🏗️ 🔑 💰 💵 💳 🧾 🗓️ ⏰ ⏳ 🚀 🎯 🇹🇷 🇸🇦 🇦🇪 🇪🇬 🇶🇦 🇰🇼 🌙 ☕ 🌹 😔 😢 😮 😴 🤷 🙋 👀 💯'.split(' ');
+function emojiPop(anchor, pick) {
+  document.querySelectorAll('.emop').forEach((x) => x.remove());
+  const pop = document.createElement('div'); pop.className = 'pop emop';
+  pop.innerHTML = EMOJI.map((e) => `<button type="button">${e}</button>`).join('');
+  pop.onclick = (e) => { const b = e.target.closest('button'); if (b) pick(b.textContent); };
+  anchor.parentElement.appendChild(pop);
+  setTimeout(() => document.addEventListener('click', function off(e) { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener('click', off); } }), 0);
+}
+async function sendFiles(l, files, caption) {
+  const left = [];
+  for (const [i, f] of files.entries()) {
+    toast(`جارٍ إرسال ${files.length > 1 ? `${i + 1} من ${files.length}` : 'الملف'}…`);
+    const qs = new URLSearchParams({ name: f.name, ...(i === 0 && caption ? { caption } : {}) });
+    const r = await fetch(`/api/leads/${l.id}/media?${qs}`, { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f, credentials: 'same-origin' });
+    if (!r.ok) { left.push(f); toast((await r.json().catch(() => ({}))).error || 'تعذّر الإرسال', 'bad'); }
+  }
+  if (!left.length) toast(files.length > 1 ? 'تم إرسال الملفات' : 'تم الإرسال');
+  return left; // failed files stay attached for another try
+}
+async function startRec(redraw) {
+  if (!navigator.mediaDevices?.getUserMedia) return toast('المتصفح لا يدعم التسجيل الصوتي', 'bad');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/mp4'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+    Object.assign(REC, { on: true, rec, stream, chunks: [], t0: Date.now() });
+    rec.ondataavailable = (e) => e.data.size && REC.chunks.push(e.data);
+    rec.start(250); redraw();
+  } catch { toast('اسمح للمتصفح باستخدام الميكروفون', 'bad'); }
+}
+function stopRec(send, redraw, l) {
+  const { rec, stream } = REC; clearInterval(REC.tick);
+  if (!rec) return;
+  rec.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    const blob = new Blob(REC.chunks, { type: rec.mimeType || 'audio/webm' });
+    Object.assign(REC, { on: false, rec: null, chunks: [] }); redraw();
+    if (!send || blob.size < 1500) return;
+    toast('جارٍ إرسال الرسالة الصوتية…');
+    const r = await fetch(`/api/leads/${l.id}/media?voice=1`, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob, credentials: 'same-origin' });
+    if (r.ok) { toast('تم إرسال الرسالة الصوتية'); reloadOpen(); } else toast((await r.json().catch(() => ({}))).error || 'تعذّر الإرسال', 'bad');
+  };
+  rec.stop();
+}
+
 // ---------- WhatsApp media inside the chat ----------
 function mediaHTML(m) {
   const u = `/api/media/${m.id}`, cap = String(m.body || '').replace(/^\[[^\]]+\]\s*/, '').trim();
@@ -133,7 +188,9 @@ function composer(l, p, modes) {
   const waOff = m === 'wa' && !l.wa_open;
   return `${waOff ? `<div class="warnbar">${ico('wa', 's')}واتساب المندوب غير متصل، لذا لن تُرسل الرسالة من هنا. <a href="#integrations">اربطه</a> أو <a href="${waLink(l.phone) || '#'}" target="_blank" rel="noopener">افتح واتساب</a>، أو اكتب ملاحظة.</div>` : ''}
 <div class="comp${m === 'nt' ? ' nt' : ''}">${modes.length > 1 || m === 'nt' ? `<div class="hint">${modes.length > 1 ? `<div class="seg">${modes.map((x) => `<button type="button" data-cm="${x}" aria-pressed="${m === x}">${x === 'wa' ? ico('wa', 's') + 'رسالة واتساب' : ico('note', 's') + 'ملاحظة داخلية'}</button>`).join('')}</div>` : ''}${m === 'nt' ? `<span>إشارة:</span>${USERS.filter((u) => u.active && u.id !== ME.id).map((u) => `<button type="button" data-mn="${esc(u.name)}">@${esc(u.name)}</button>`).join('')}` : ''}</div>` : ''}
-<form id="${p}SF"><textarea id="${p}SI" rows="1" placeholder="${m === 'nt' ? 'ملاحظة للفريق، لن يراها العميل. استخدم @ للإشارة' : 'اكتب رسالة واتساب… (Enter للإرسال، Shift+Enter لسطر جديد)'}" dir="auto">${esc(draft)}</textarea><button class="btn pri" id="${p}SB" data-mode="${m}">${m === 'nt' ? 'حفظ' : 'إرسال'}</button></form></div>`;
+${m === 'wa' && ATT.length ? `<div class="atts">${ATT.map((f, i) => `<span class="att">${f.type.startsWith('image/') ? `<img src="${URL.createObjectURL(f)}" alt="">` : SVG.clip}<span dir="auto">${esc(f.name)}</span><small>${fmtSize(f.size)}</small><button type="button" data-attx="${i}" aria-label="إزالة">×</button></span>`).join('')}</div>` : ''}
+${m === 'wa' && REC.on ? `<div class="recbar"><span class="dot"></span><b id="${p}RecT">0:00</b><span class="grow faint">جارٍ التسجيل…</span><button type="button" class="btn sm" id="${p}RecX">إلغاء</button><button type="button" class="btn sm pri" id="${p}RecS">إرسال التسجيل</button></div>` : ''}
+<form id="${p}SF">${m === 'wa' ? `<div class="ctools"><div class="popw"><button type="button" class="ib" id="${p}Emo" title="إيموجي" aria-label="إيموجي">${SVG.smile}</button></div><button type="button" class="ib" id="${p}Att" title="إرفاق صور أو ملفات" aria-label="إرفاق">${SVG.clip}</button><input type="file" id="${p}File" multiple hidden></div>` : ''}<textarea id="${p}SI" rows="1" placeholder="${m === 'nt' ? 'ملاحظة للفريق، لن يراها العميل. استخدم @ للإشارة' : 'اكتب رسالة واتساب… (Enter للإرسال، Shift+Enter لسطر جديد)'}" dir="auto">${esc(draft)}</textarea>${m === 'wa' ? `<button type="button" class="ib mic" id="${p}Mic" title="تسجيل رسالة صوتية" aria-label="تسجيل صوت">${SVG.mic}</button>` : ''}<button class="btn pri" id="${p}SB" data-mode="${m}">${m === 'nt' ? 'حفظ' : 'إرسال'}</button></form></div>`;
 }
 function tasksTab(l, p) {
   const ts = [...(l.tasks || [])].sort((a, b) => a.done - b.done || T(a.due_at) - T(b.due_at));
@@ -164,13 +221,32 @@ function bindConvo(r, l, p, redraw) {
     inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); q('SF').requestSubmit(); } };
     r.querySelectorAll('[data-mn]').forEach((b) => (b.onclick = () => { draft = (inp.value.trim() + ' @' + b.dataset.mn + ' ').trimStart(); inp.value = draft; inp.focus(); }));
     q('SF').onsubmit = async (e) => {
-      e.preventDefault(); const v = inp.value.trim(); if (!v) return;
-      const btn = q('SB'), note = btn.dataset.mode === 'nt'; btn.disabled = true;
+      e.preventDefault(); const v = inp.value.trim();
+      const btn = q('SB'), note = btn.dataset.mode === 'nt';
+      if (!note && ATT.length) { btn.disabled = true; const left = await sendFiles(l, ATT.splice(0), v); ATT.push(...left); btn.disabled = false; if (!left.length) { draft = ''; inp.value = ''; } await reloadOpen(); return; }
+      if (!v) return;
+      btn.disabled = true;
       const res = await tryApi(() => api(`/api/leads/${l.id}/messages`, { method: 'POST', body: { body: v, note } }));
       btn.disabled = false;
       if (res) { draft = ''; inp.value = ''; if (res.mentioned?.length) toast('تم إرسال تنبيه إلى ' + res.mentioned.join(' و ')); else if (note) toast('تم حفظ الملاحظة'); await reloadOpen(); }
     };
   }
+  // WhatsApp extras: emoji, attachments (button, paste, drop), voice notes
+  const emo = q('Emo');
+  if (emo) emo.onclick = (e) => { e.stopPropagation(); emojiPop(emo, (ch) => { const el = q('SI'); const a = el.selectionStart ?? el.value.length; el.value = el.value.slice(0, a) + ch + el.value.slice(el.selectionEnd ?? a); draft = el.value; el.focus(); el.selectionStart = el.selectionEnd = a + ch.length; }); };
+  const fi = q('File'), att = q('Att');
+  const addFiles = (fl) => { const big = [...fl].filter((f) => f.size > 16 * 1024 * 1024); if (big.length) toast('الحد الأقصى للملف 16 ميجا', 'bad'); ATT.push(...[...fl].filter((f) => f.size <= 16 * 1024 * 1024)); redraw(); q('SI')?.focus(); };
+  if (att && fi) { att.onclick = () => fi.click(); fi.onchange = () => addFiles(fi.files); }
+  if (fi && inp) {
+    inp.onpaste = (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } };
+    const box = inp.closest('.comp'); box.ondragover = (e) => { e.preventDefault(); box.classList.add('drop'); }; box.ondragleave = () => box.classList.remove('drop');
+    box.ondrop = (e) => { e.preventDefault(); box.classList.remove('drop'); if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files); };
+  }
+  r.querySelectorAll('[data-attx]').forEach((b) => (b.onclick = () => { ATT.splice(+b.dataset.attx, 1); redraw(); }));
+  const mic = q('Mic');
+  if (mic) mic.onclick = () => startRec(redraw);
+  if (REC.on) { const t = q('RecT'); clearInterval(REC.tick); const up = () => { const s2 = Math.floor((Date.now() - REC.t0) / 1000); if (t) t.textContent = Math.floor(s2 / 60) + ':' + String(s2 % 60).padStart(2, '0'); }; up(); REC.tick = setInterval(up, 500);
+    q('RecX').onclick = () => stopRec(false, redraw); q('RecS').onclick = () => stopRec(true, redraw, l); }
   // notes
   r.querySelectorAll('[data-npin]').forEach((b) => (b.onclick = async () => { const m = l.messages.find((x) => x.id === +b.dataset.npin); await tryApi(() => api('/api/messages/' + m.id, { method: 'PATCH', body: { pinned: !m.pinned } }), m.pinned ? 'تمت إزالة التثبيت' : 'تم التثبيت في الأعلى'); reloadOpen(); }));
   r.querySelectorAll('[data-nedit2]').forEach((b) => (b.onclick = () => { editNote = +b.dataset.nedit2; redraw(); }));

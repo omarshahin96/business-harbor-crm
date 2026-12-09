@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pino from 'pino';
 import QRCode from 'qrcode';
+import { execFile } from 'node:child_process';
+import ffmpegPath from 'ffmpeg-static';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers,
   isJidGroup, isJidBroadcast, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser,
@@ -77,6 +79,8 @@ async function saveMedia(uid, sock, m) {
     return { media: name, mtype: md.type };
   } catch (e) { console.log('wa media failed', md.type, e.message); return null; }
 }
+
+const UNAMES = new Map(); // message id -> sender's WhatsApp username (from the raw envelope)
 
 async function phoneOf(sock, key) {
   const jid = key.remoteJid || '';
@@ -170,7 +174,7 @@ async function handleMessage(uid, sock, m, type = 'notify') {
       (u) => (cur.agent_id ? u.id === cur.agent_id : u.role === 'admin') || (isNew && u.role === 'admin'));
   }
   emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [lead.id]));
-  const uname = !fromMe && (m.key.remoteJidUsername || m.key.senderUsername);
+  const uname = !fromMe && (UNAMES.get(m.key.id) || m.key.remoteJidUsername || m.key.senderUsername);
   if (uname) await q('UPDATE leads SET wa_username=$2 WHERE id=$1 AND wa_username IS DISTINCT FROM $2', [lead.id, String(uname).replace(/^@/, '')]);
   enrich(sock, lead.id, { phone, pushName: fromMe ? null : m.pushName, jid }).catch((e) => console.error('wa enrich', e.message));
 }
@@ -495,6 +499,7 @@ export async function start(uid) {
   sock.ws.on('CB:message', (node) => {
     try {
       const a = node?.attrs || {};
+      if (a.username && a.id) { UNAMES.set(a.id, a.username); if (UNAMES.size > 2000) UNAMES.delete(UNAMES.keys().next().value); }
       if (!String(a.from || '').endsWith('@lid')) return;
       const pnFields = Object.keys(a).filter((k) => String(a[k]).includes('@s.whatsapp.net'));
       const kids = (Array.isArray(node.content) ? node.content : []).map((c) => c.tag);
@@ -537,6 +542,59 @@ export async function send(uid, lead, text) {
   const res = await s.sock.sendMessage(jid, { text });
   s.sent.push(now);
   return { waId: res?.key?.id, jid };
+}
+
+// voice notes recorded in the browser (webm/ogg/mp4) become WhatsApp voice notes: ogg/opus mono
+function toOpus(buf) {
+  return new Promise((resolve, reject) => {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const base = path.join(MEDIA_DIR, 'tmp_' + Date.now() + '_' + Math.random().toString(36).slice(2));
+    fs.writeFileSync(base + '.in', buf);
+    execFile(ffmpegPath, ['-y', '-loglevel', 'error', '-i', base + '.in', '-vn', '-ac', '1', '-ar', '48000', '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip', base + '.ogg'], { timeout: 60000 }, (err) => {
+      try {
+        if (err) return reject(new Error('تعذّر تحويل التسجيل الصوتي'));
+        resolve(fs.readFileSync(base + '.ogg'));
+      } finally { for (const f of [base + '.in', base + '.ogg']) fs.promises.unlink(f).catch(() => {}); }
+    });
+  });
+}
+
+const KIND = (mime, voice) => voice ? 'audio' : /^image\/(jpeg|png|webp|gif)$/.test(mime) && mime !== 'image/gif' ? 'image' : /^video\/mp4$/.test(mime) ? 'video' : /^audio\//.test(mime) ? 'audio' : 'doc';
+// send an image / video / voice note / file from the CRM; returns what to store
+export async function sendMedia(uid, lead, { buf, mime, name, caption, voice }) {
+  const s = sessions.get(uid);
+  if (!s || s.status !== 'open') throw Object.assign(new Error('رقم واتساب المندوب غير متصل. اربطه من صفحة التكاملات.'), { status: 409 });
+  const now = Date.now();
+  s.sent = s.sent.filter((t) => now - t < 60000);
+  if (s.sent.length >= 20) throw Object.assign(new Error('وصلت إلى الحد الأقصى (20 رسالة في الدقيقة). انتظر دقيقة.'), { status: 429 });
+  let jid = lead.wa_jid;
+  if (!jid) {
+    if (!lead.phone) throw Object.assign(new Error('هذا العميل ليس له رقم'), { status: 400 });
+    const [r] = await s.sock.onWhatsApp(lead.phone);
+    if (!r?.exists) throw Object.assign(new Error('هذا الرقم ليس عليه واتساب'), { status: 400 });
+    jid = r.jid;
+  }
+  const kind = KIND(mime, voice);
+  let content, ext, body;
+  if (kind === 'audio') {
+    buf = voice || !/ogg/.test(mime) ? await toOpus(buf) : buf;
+    content = { audio: buf, mimetype: 'audio/ogg; codecs=opus', ptt: true }; ext = 'ogg'; body = '[رسالة صوتية]';
+  } else if (kind === 'image') {
+    content = { image: buf, caption: caption || undefined, mimetype: mime }; ext = EXT[mime] || 'jpg'; body = '[صورة] ' + (caption || '');
+  } else if (kind === 'video') {
+    content = { video: buf, caption: caption || undefined, mimetype: mime }; ext = 'mp4'; body = '[فيديو] ' + (caption || '');
+  } else {
+    const fileName = String(name || 'file').slice(0, 120);
+    content = { document: buf, mimetype: mime || 'application/octet-stream', fileName, caption: caption || undefined };
+    ext = (/\.([a-z0-9]{1,5})$/i.exec(fileName)?.[1] || EXT[mime] || 'bin').toLowerCase(); body = '[ملف] ' + fileName + (caption ? '\n' + caption : '');
+  }
+  const res = await s.sock.sendMessage(jid, content);
+  s.sent.push(now);
+  const waId = res?.key?.id || 'crm' + now;
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+  const file = `${uid}_${String(waId).replace(/[^A-Za-z0-9_-]/g, '')}.${ext}`;
+  fs.writeFileSync(path.join(MEDIA_DIR, file), buf);
+  return { waId: res?.key?.id, jid, media: file, mtype: kind === 'doc' ? 'doc' : kind, body: body.trim() };
 }
 
 // hidden-number leads whose number may have become known since (contact sync, later messages)

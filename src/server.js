@@ -245,6 +245,23 @@ app.post('/api/leads/:id/messages', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// image / video / file / voice note from the CRM (raw body, details in the query string)
+app.post('/api/leads/:id/media', express.raw({ type: () => true, limit: '16mb' }), wrap(async (req, res) => {
+  const l = await getLead(req);
+  const buf = req.body;
+  if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'الملف فارغ' });
+  const mime = String(req.headers['content-type'] || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+  const sender = wa.isOpen(l.agent_id) ? l.agent_id : wa.isOpen(l.wa_user) ? l.wa_user : req.user.id;
+  const r = await wa.sendMedia(sender, l, { buf, mime: req.query.voice ? 'audio/webm' : mime, name: String(req.query.name || ''), caption: String(req.query.caption || '').trim(), voice: !!req.query.voice });
+  await q('INSERT INTO messages(lead_id,dir,body,by_user,wa_id,wa_user,media,mtype) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING', [l.id, 'out', r.body, req.user.id, r.waId, sender, r.media, r.mtype]);
+  await q(`UPDATE leads SET last_msg_at=now(),last_msg_text=$2,last_msg_dir='out',last_out_at=now(),unread=0,sla_notified=false,wa_jid=$3,wa_user=$4,
+    first_response_min=COALESCE(first_response_min, GREATEST(1, round(extract(epoch from (now()-created_at))/60)::int)),
+    reached = jsonb_build_object('contacted', now()) || reached WHERE id=$1`, [l.id, r.body.slice(0, 300), r.jid, sender]);
+  await afterContact(l, 'بعد الرد');
+  emitLead(l);
+  res.json({ ok: true });
+}));
+
 // Reaching the customer (message out or answered call) closes the auto first-contact task and the reply alerts.
 async function afterContact(l, why) {
   const closed = await all('UPDATE tasks SET done=true WHERE lead_id=$1 AND auto AND NOT done RETURNING id', [l.id]);
