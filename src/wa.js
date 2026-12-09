@@ -57,6 +57,24 @@ async function phoneOf(sock, key) {
   return null;
 }
 
+// a number the client typed or shared as a contact card (the usual way to recover a hidden number)
+function phoneFromMsg(m) {
+  const msg = m.message || {};
+  const inner = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg;
+  const cards = [inner.contactMessage, ...(inner.contactsArrayMessage?.contacts || [])].filter(Boolean);
+  for (const c of cards) { const w = /waid=(\d{7,15})/.exec(c.vcard || ''); if (w) return w[1]; }
+  let t = inner.conversation || inner.extendedTextMessage?.text || '';
+  t = t.replace(/[\u0660-\u0669]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[\u06F0-\u06F9]/g, (d) => d.charCodeAt(0) - 0x6F0);
+  for (const x of t.match(/\+?\d[\d\s().-]{7,20}\d/g) || []) {
+    let d = x.replace(/\D/g, '');
+    if (d.startsWith('00')) d = d.slice(2);
+    if (d.length < 9 || d.length > 15) continue;
+    if (d.length <= 11 && d.startsWith('05')) d = (d.length === 11 ? '90' + d.slice(1) : '966' + d.slice(1)); // local TR (0532…) / SA (05…)
+    return d;
+  }
+  return null;
+}
+
 async function handleMessage(uid, sock, m, type = 'notify') {
   const jid = m.key?.remoteJid;
   if (!jid || isJidGroup(jid) || isJidBroadcast(jid) || isJidNewsletter(jid) || isJidStatusBroadcast(jid)) return;
@@ -102,6 +120,10 @@ async function handleMessage(uid, sock, m, type = 'notify') {
   } else {
     await q(`UPDATE leads SET last_msg_at=$2,last_msg_text=$3,last_msg_dir='in',last_in_at=$2,unread=unread+1,sla_notified=false,
       wa_jid=$4,wa_user=$5 WHERE id=$1`, [lead.id, ts, body.slice(0, 300), jid, uid]);
+    if (jid.endsWith('@lid') && !phone && !lead.phone) {
+      const typed = phoneFromMsg(m);
+      if (typed) { await attachPhone(jid, typed); console.log('wa phone from message', lead.id); lead = (await one('SELECT * FROM leads WHERE wa_jid=$1 ORDER BY created_at DESC LIMIT 1', [jid])) || lead; }
+    }
     const cur = await one('SELECT id, name, agent_id FROM leads WHERE id=$1', [lead.id]);
     // live alert (sound + toast): to the owner, or to admins when nobody owns it yet
     emit('msg', { lead: cur.id, name: cur.name, text: body.slice(0, 120), isNew },
@@ -351,6 +373,7 @@ export async function start(uid) {
       sess.status = 'open'; sess.qr = null; sess.error = null;
       sess.me = jidNormalizedUser(sock.user?.id || '').split('@')[0];
       pushState(uid);
+      setTimeout(retryLids, 20000).unref?.();
     }
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode;
@@ -424,8 +447,8 @@ export async function send(uid, lead, text) {
   return { waId: res?.key?.id, jid };
 }
 
-// every 10 minutes: hidden-number leads whose number may have become known since (contact sync, later messages)
-setInterval(async () => {
+// hidden-number leads whose number may have become known since (contact sync, later messages)
+async function retryLids() {
   try {
     const rows = await all("SELECT DISTINCT wa_jid, wa_user FROM leads WHERE wa_jid LIKE '%@lid' AND coalesce(phone,'')='' LIMIT 200");
     for (const r of rows) {
@@ -434,8 +457,10 @@ setInterval(async () => {
       const pn = await s.sock.signalRepository?.lidMapping?.getPNForLID(r.wa_jid).catch(() => null);
       if (pn) await attachPhone(r.wa_jid, pn.split('@')[0].split(':')[0]);
     }
+    if (rows.length) console.log('wa lid retry', rows.length, 'hidden');
   } catch (e) { console.error('wa lid retry', e.message); }
-}, 10 * 60 * 1000).unref();
+}
+setInterval(retryLids, 10 * 60 * 1000).unref();
 
 export function bootAll() {
   const base = path.join(DATA_DIR, 'wa');
@@ -446,4 +471,4 @@ export function bootAll() {
 }
 
 export const isOpen = (uid) => sessions.get(uid)?.status === 'open';
-export const __test = { attachPhone, enrich };
+export const __test = { attachPhone, enrich, phoneFromMsg };
