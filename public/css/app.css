@@ -623,3 +623,100 @@ nav.side .brand.img{background:#fff;border-radius:12px;padding:8px 10px;margin:0
 
 .ivnew{margin-top:10px;background:#eef6f0;border:1px solid #cfe6d6;border-radius:10px;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ivnew bdi{overflow-wrap:anywhere}
+/* ---------- phone app ---------- */
+nav.side a.more{display:none}
+.sheet{display:none}
+ol.steps{margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.7}
+ol.steps .i{vertical-align:-3px;color:var(--pri)}
+@media (max-width:820px){
+  html,body{height:100%;overscroll-behavior-y:none}
+  body{-webkit-tap-highlight-color:transparent}
+  input,select,textarea{font-size:16px!important}
+  .fl input,.fl select,.fl textarea{font-size:16px!important}
+  /* bottom bar: the 4 daily pages + More */
+  nav.side{padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  nav.side a[data-v=reports],nav.side a[data-v=integrations],nav.side a[data-v=settings]{display:none}
+  nav.side a.more{display:flex}
+  nav.side a .lbl{display:block!important;font-size:10.5px;line-height:1.2;white-space:nowrap}
+  nav.side a{padding:7px 2px 5px;border-radius:10px}
+  nav.side a .cnt{inset-inline-end:22%;top:2px}
+  .top{height:auto;min-height:54px;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;gap:8px}
+  #langB,#logout{display:none}
+  .top .me .av{width:34px;height:34px}
+  .top .ib{width:36px;height:36px}
+  .gsearch input{height:38px}
+  .page{padding:12px 10px 24px}
+  .page.full{padding:10px 10px 0}
+  .page.full:has(>.inbox){padding:0}
+  .warnbar{display:block;line-height:1.7}
+  .warnbar .i{vertical-align:-3px;margin-inline-end:4px}
+  /* leads toolbar: search and filter on one line, the rest scrolls sideways */
+  .tb{gap:6px}
+  .tb .srch{flex:1;min-width:0}
+  .tb .srch input{width:100%}
+  .tb .end{flex:1 0 100%;margin:0;overflow-x:auto;scrollbar-width:none;flex-wrap:nowrap}
+  .tb .end::-webkit-scrollbar{display:none}
+  .tb .end>*{flex:none;white-space:nowrap}
+  .ph{flex-wrap:wrap;gap:10px}
+  .ph h2{font-size:19px}
+  /* the "More" sheet */
+  .sheet{display:block;position:fixed;inset-inline:0;bottom:0;z-index:66;background:#fff;border-radius:18px 18px 0 0;box-shadow:var(--sh3);padding:8px 10px calc(14px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .22s ease;max-height:80vh;overflow:auto}
+  .sheet.open{transform:none}
+  .scrim.sheet-on{opacity:1;pointer-events:auto}
+  .sgrab{width:40px;height:4px;border-radius:9px;background:var(--line2);margin:2px auto 10px}
+  .shd{display:flex;align-items:center;gap:10px;padding:4px 8px 12px}
+  .shd .av{width:40px;height:40px;font-size:16px}
+  .shd small{display:block;color:var(--muted);font-size:12px}
+  .sheet hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+  .si{display:flex;align-items:center;gap:14px;width:100%;padding:12px 10px;border-radius:12px;font-size:15px;font-weight:600;text-align:start}
+  .si:active{background:var(--s1)}
+  .si .i{width:22px;height:22px;color:var(--pri);flex:none}
+  .si small{display:block;font-size:12px;color:var(--muted);font-weight:400}
+  /* lists that scroll sideways instead of stacking */
+  .tb2{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .tb2::-webkit-scrollbar{display:none}
+  .qf{flex:none}
+  .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}
+  .seg button{white-space:nowrap;flex:none}
+  /* pipeline: one column per screen, swipe between stages */
+  .board{margin:0 -10px;padding:0 10px 8px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+  .col{width:84vw;scroll-snap-align:center}
+  /* lead card: full screen */
+  .lp{inset:0;width:100%;border-radius:0;padding-top:env(safe-area-inset-top)}
+  .lph{padding:10px 12px 0;position:relative}
+  .lph .r1{flex-wrap:wrap;gap:10px;padding-inline-end:40px}
+  .lph .nm{flex:1 1 0;min-width:0}
+  .lph h2{font-size:17px}
+  .lph .acts{order:3;flex:1 0 100%;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
+  .lph .acts::-webkit-scrollbar{display:none}
+  .lph .acts>*{flex:none}
+  .lph #lpPrev,.lph #lpNextL{display:none}
+  .lph #lpX{position:absolute;top:8px;inset-inline-end:8px;width:36px;height:36px;font-size:24px}
+  .lph .pipe{overflow-x:auto;scrollbar-width:none}
+  .lph .pipe::-webkit-scrollbar{display:none}
+  .lph .pop.end{position:fixed;inset-inline:10px;top:auto;bottom:calc(10px + env(safe-area-inset-bottom));z-index:80}
+  .lpb{display:flex;flex-direction:column}
+  .lpm{order:-1;min-height:75vh;display:flex;flex-direction:column}
+  .lpm .tabs{overflow-x:auto;scrollbar-width:none;flex:none}
+  .lpd{border-top:8px solid var(--s2)}
+  .pnsug,.escbar{flex-wrap:wrap}
+  /* conversations */
+  .inbox{border:0;border-radius:0;box-shadow:none}
+  .inbox:not(.chat) .blank{display:none}
+  .ichat .ch{padding:8px 10px;gap:8px}
+  /* message box: text on its own line, tools below it */
+  .comp{padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+  .comp form{flex-wrap:wrap;gap:6px}
+  .comp form textarea{order:-1;flex:1 0 100%;min-height:44px}
+  .comp form .ctools{order:0}
+  .comp form .ib.mic{order:1}
+  .comp form>.btn.pri,.comp form>button[type=submit]{order:2;margin-inline-start:auto}
+  .comp .hint{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .emop{inset-inline-start:0!important;max-width:calc(100vw - 20px)}
+  /* dialogs and the filter panel: bottom sheets / full screen */
+  .modal{padding:0;align-items:flex-end}
+  .dlg,.dlg.w{width:100%;max-width:none;border-radius:18px 18px 0 0;max-height:92vh;overflow:auto;padding-bottom:env(safe-area-inset-bottom)}
+  .fpanel{width:100vw;padding-top:env(safe-area-inset-top)}
+  table{font-size:13px}
+  .tblw,.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+}

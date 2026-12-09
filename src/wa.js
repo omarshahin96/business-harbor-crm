@@ -13,6 +13,7 @@ import makeWASocket, {
 import { q, one, all, getSettings, findLeadByPhone, log, normPhone } from './db.js';
 import { createLead, notify, resolveNotifs } from './leads.js';
 import { emit, emitLead } from './bus.js';
+import { pushTo } from './push.js';
 
 const DATA_DIR = process.env.DATA_DIR || './data';
 const logger = pino({ level: 'warn' });
@@ -177,6 +178,11 @@ async function handleMessage(uid, sock, m, type = 'notify') {
     // live alert (sound + toast): to the owner, or to admins when nobody owns it yet
     emit('msg', { lead: cur.id, name: cur.name, text: body.slice(0, 120), isNew },
       (u) => (cur.agent_id ? u.id === cur.agent_id : u.role === 'admin') || (isNew && u.role === 'admin'));
+    // the same alert on the phone, even with the app closed (a brand-new lead already gets a 'lead' notification)
+    if (!isNew) {
+      const to = cur.agent_id ? [cur.agent_id] : (await all("SELECT id FROM users WHERE role='admin' AND active")).map((r) => r.id);
+      pushTo(to, { title: cur.name, body: body.slice(0, 160) || 'رسالة جديدة', url: `/#leads?lead=${cur.id}`, tag: `m${cur.id}` }).catch(() => {});
+    }
   }
   const uname = !fromMe && (UNAMES.get(m.key.id) || m.key.remoteJidUsername || m.key.senderUsername);
   if (uname) {

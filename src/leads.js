@@ -2,6 +2,7 @@
 import { q, one, all, getSettings, setSetting, log, normPhone, closedIds } from './db.js';
 import { emitLead, emitUser } from './bus.js';
 import { fire } from './hooks.js';
+import { pushTo } from './push.js';
 
 function fieldValue(lead, f) {
   if (f.startsWith('cf:')) return String((lead.cf || {})[f.slice(3)] ?? '');
@@ -51,6 +52,7 @@ export async function notify(toUser, kind, text, leadId = null, fromUser = null,
     [toUser, fromUser, leadId, kind, text, ref]
   );
   emitUser(toUser, 'notif', n);
+  pushTo(toUser, { title: 'مرسى الأعمال', body: text, url: leadId ? `/#leads?lead=${leadId}` : '/#dash', tag: `n${n.id}` }).catch(() => {});
 }
 
 // A notification is a call to action: once the action is done (replied, task closed, lead closed)

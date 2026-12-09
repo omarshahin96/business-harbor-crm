@@ -62,6 +62,7 @@ export async function migrate() {
     by_user int, wa_id text, wa_user int, created_at timestamptz DEFAULT now());
   CREATE UNIQUE INDEX IF NOT EXISTS messages_wa ON messages(wa_user, wa_id) WHERE wa_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS messages_lead ON messages(lead_id, created_at);
+  CREATE TABLE IF NOT EXISTS push_subs(endpoint text PRIMARY KEY, user_id int REFERENCES users(id) ON DELETE CASCADE, keys jsonb NOT NULL, ua text, created_at timestamptz DEFAULT now());
   CREATE TABLE IF NOT EXISTS invites(
     token text PRIMARY KEY, role text NOT NULL DEFAULT 'agent', lang text NOT NULL DEFAULT 'ar', note text,
     created_by int, created_at timestamptz DEFAULT now(), expires_at timestamptz NOT NULL,

@@ -11,6 +11,7 @@ import * as hooks from './hooks.js';
 import * as wa from './wa.js';
 import * as fb from './fb.js';
 import * as demo from './demo.js';
+import * as push from './push.js';
 
 const app = express();
 const SECRET = process.env.SESSION_SECRET || 'dev-secret-change-me';
@@ -86,7 +87,7 @@ async function getLead(req) {
   if (!l || !canSee(req.user, l)) throw Object.assign(new Error('العميل غير موجود'), { status: 404 });
   return l;
 }
-const publicSettings = (s) => { const { brandLogo, brandMark, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
+const publicSettings = (s) => { const { brandLogo, brandMark, brandIcon, vapid, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
 
 // ---------- brand logo (public: the login screen needs it) ----------
 const sendImg = (key) => wrap(async (req, res) => {
@@ -99,6 +100,12 @@ const sendImg = (key) => wrap(async (req, res) => {
 });
 app.get('/brand/logo', sendImg('brandLogo'));
 app.get('/brand/mark', sendImg('brandMark'));
+// app icon for the home screen: the uploaded brand icon, or the default one
+app.get('/app-icon.png', wrap(async (req, res) => {
+  const m = /^data:image\/png;base64,(.+)$/.exec((await getSettings()).brandIcon || '');
+  if (!m) return res.sendFile(path.join(__dirname, '..', 'public', 'icons', 'icon-512.png'));
+  res.set('Content-Type', 'image/png').set('Cache-Control', 'no-cache').send(Buffer.from(m[1], 'base64'));
+}));
 
 // ---------- bootstrap / live ----------
 app.get('/api/bootstrap', wrap(async (req, res) => {
@@ -437,10 +444,11 @@ app.put('/api/brand', admin, wrap(async (req, res) => {
   const ok = (d) => typeof d === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(d) && d.length < 700000;
   if (!ok(req.body.logo) || !ok(req.body.mark)) return res.status(400).json({ error: 'صورة غير صالحة أو كبيرة جداً (الحد 500 كيلوبايت)' });
   await setSetting('brandLogo', req.body.logo); await setSetting('brandMark', req.body.mark); await setSetting('brandV', Date.now());
+  if (typeof req.body.icon === 'string' && /^data:image\/png;base64,/.test(req.body.icon) && req.body.icon.length < 900000) await setSetting('brandIcon', req.body.icon);
   emit('settings', {}, () => true); res.json({ ok: true });
 }));
 app.delete('/api/brand', admin, wrap(async (req, res) => {
-  await q("DELETE FROM settings WHERE key IN ('brandLogo','brandMark','brandV')");
+  await q("DELETE FROM settings WHERE key IN ('brandLogo','brandMark','brandV','brandIcon')");
   emit('settings', {}, () => true); res.json({ ok: true });
 }));
 app.put('/api/settings', admin, wrap(async (req, res) => {
@@ -483,6 +491,11 @@ app.patch('/api/users/:id', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// push notifications: the browser asks for the server key, then stores its subscription
+app.get('/api/push/key', wrap(async (req, res) => res.json({ key: await push.publicKey() })));
+app.post('/api/push/sub', wrap(async (req, res) => { await push.saveSub(req.user.id, req.body.sub, req.get('user-agent')); res.json({ ok: true }); }));
+app.post('/api/push/unsub', wrap(async (req, res) => { if (req.body.endpoint) await q('DELETE FROM push_subs WHERE endpoint=$1 AND user_id=$2', [req.body.endpoint, req.user.id]); res.json({ ok: true }); }));
+app.post('/api/push/test', wrap(async (req, res) => { const n = (await all('SELECT 1 FROM push_subs WHERE user_id=$1', [req.user.id])).length; await push.pushTo(req.user.id, { title: 'مرسى الأعمال', body: 'الإشعارات تعمل على هذا الجهاز ✅', url: '/#dash', tag: 'test' }); res.json({ devices: n }); }));
 app.get('/api/invites', wrap(async (req, res) => { adminOnly(req); res.json(await all("SELECT i.*, u.name AS used_name FROM invites i LEFT JOIN users u ON u.id=i.used_by WHERE i.used_by IS NULL AND i.expires_at > now() OR i.used_at > now() - interval '14 days' ORDER BY i.created_at DESC LIMIT 100")); }));
 app.post('/api/invites', wrap(async (req, res) => {
   adminOnly(req);

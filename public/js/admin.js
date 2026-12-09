@@ -234,7 +234,7 @@ B.integrations = (v) => {
   v.querySelectorAll('[data-wc]').forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = 'جارٍ تجهيز الرمز...'; const r = await tryApi(() => api('/api/wa/connect', { method: 'POST', body: { uid: +b.dataset.wc } })); if (r) setWA(r); }));
   v.querySelectorAll('[data-wl]').forEach((b) => (b.onclick = async () => { if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'هل أنت متأكد؟ اضغط مرة أخرى'; return; } await tryApi(() => api('/api/wa/logout', { method: 'POST', body: { uid: +b.dataset.wl } }), 'تم فصل الرقم'); }));
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
-  on('notifP', async () => { if (!('Notification' in window)) return toast('المتصفح لا يدعم الإشعارات', true); const p = await Notification.requestPermission(); toast(p === 'granted' ? 'تم تفعيل الإشعارات' : 'الإشعارات غير مفعّلة', p !== 'granted'); });
+  on('notifP', () => enablePush());
   on('fbPoll', async () => { await tryApi(() => api('/api/fb/poll', { method: 'POST' }), 'تم السحب'); refresh(); });
   on('fbSub', async () => { const r = await tryApi(() => api('/api/fb/resubscribe', { method: 'POST' })); if (r) toast((r.errors || []).length ? 'لا تزال هناك مشكلة: ' + r.errors.join(' · ') : 'تم تفعيل الاستقبال اللحظي ✓', !!(r.errors || []).length); refresh(); });
   on('fbOff', async () => { await tryApi(() => api('/api/fb/disable', { method: 'POST' }), 'تم الإيقاف'); FBF = null; refresh(); });
@@ -279,5 +279,10 @@ async function brandFromFile(file, pos) {
   for (let yy = y0; yy <= y1; yy++) for (let xx = mx0; xx <= mx1; xx++) if (ink((yy * W + xx) * 4)) { if (yy < my0) my0 = yy; my1 = yy; break; }
   if (my1 < 0) { my0 = y0; my1 = y1; }
   const mark = crop(mx0, my0, mx1 - mx0 + 1, my1 - my0 + 1, 128, true);
-  return { logo, mark };
+  // home-screen icon for the phone app: the symbol centred on white, inside the safe zone phones crop to
+  const mw = mx1 - mx0 + 1, mh = my1 - my0 + 1, ic = document.createElement('canvas'); ic.width = ic.height = 512;
+  const ix = ic.getContext('2d'), k2 = 300 / Math.max(mw, mh);
+  ix.fillStyle = '#fff'; ix.fillRect(0, 0, 512, 512); ix.imageSmoothingQuality = 'high';
+  ix.drawImage(c, mx0, my0, mw, mh, (512 - mw * k2) / 2, (512 - mh * k2) / 2, mw * k2, mh * k2);
+  return { logo, mark, icon: ic.toDataURL('image/png') };
 }

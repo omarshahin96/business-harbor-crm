@@ -72,7 +72,7 @@ function refreshSoon() {
   rT = setTimeout(async () => { if (!ME) return; try { const [L, Tk] = await Promise.all([api('/api/leads'), api('/api/tasks')]); LEADS = L.map(normL); TASKS = Tk; FCACHE = null; render(); } catch {} }, 350);
 }
 function notifyBrowser(title, body, leadId) {
-  try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(title, { body }); n.onclick = () => { window.focus(); if (leadId) openLead(leadId, []); }; } } catch {}
+  try { if (typeof PUSH_ON !== 'undefined' && PUSH_ON) return; if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(title, { body }); n.onclick = () => { window.focus(); if (leadId) openLead(leadId, []); }; } } catch {}
 }
 function live() {
   if (es) es.close();
@@ -144,6 +144,7 @@ async function start() {
   if (isAdmin() && TK.who === 'me' && !LS.get('tk', null)) TK.who = 'all';
   live();
   route();
+  if (typeof syncPush === 'function') syncPush();
 }
 setInterval(() => { if (ME && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !$('modal').classList.contains('open') && !lvMenu && !IB.fopen) render(); }, 60000);
 initLang();
