@@ -82,7 +82,11 @@ async function handleMessage(uid, sock, m, type = 'notify') {
   if (body == null) return;
   const fromMe = !!m.key.fromMe;
   const phone = await phoneOf(sock, m.key);
-  if (jid.endsWith('@lid') && !fromMe) console.log('wa lid msg', uid, 'number sent:', !!(m.key.remoteJidAlt || m.key.senderPn), 'resolved:', !!phone);
+  if (jid.endsWith('@lid') && !fromMe) {
+    const ci = Object.values(m.message || {}).find((v) => v && v.contextInfo)?.contextInfo;
+    console.log('wa lid msg', uid, 'number sent:', !!(m.key.remoteJidAlt || m.key.senderPn), 'resolved:', !!phone,
+      'key:', Object.keys(m.key).join(','), 'ad:', !!(ci?.externalAdReply || ci?.conversionSource), 'biz:', !!m.verifiedBizName);
+  }
   const skip = (why) => console.log('wa skip', uid, why, jid.split('@')[1] || '');
   const ts = new Date((Number(m.messageTimestamp) || Date.now() / 1000) * 1000);
 
@@ -409,6 +413,16 @@ export async function start(uid) {
   sock.ev.on('contacts.upsert', onContacts);
   sock.ev.on('contacts.update', onContacts);
   sock.ev.on('messaging-history.set', (h) => ingestHistory(uid, h, sock).catch((e) => console.error('wa history', e)));
+  // diagnostics: which fields WhatsApp sends with a hidden-number message (field names only, never values)
+  sock.ws.on('CB:message', (node) => {
+    try {
+      const a = node?.attrs || {};
+      if (!String(a.from || '').endsWith('@lid')) return;
+      const pnFields = Object.keys(a).filter((k) => String(a[k]).includes('@s.whatsapp.net'));
+      const kids = (Array.isArray(node.content) ? node.content : []).map((c) => c.tag);
+      console.log('wa lid stanza', uid, 'attrs:', Object.keys(a).join(','), 'pn in:', pnFields.join(',') || 'none', 'children:', kids.join(','));
+    } catch { /* ignore */ }
+  });
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
     console.log('wa upsert', uid, type, messages.length);
