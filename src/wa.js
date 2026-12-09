@@ -455,6 +455,7 @@ export async function start(uid) {
       sess.me = jidNormalizedUser(sock.user?.id || '').split('@')[0];
       pushState(uid);
       setTimeout(retryLids, 20000).unref?.();
+      setTimeout(() => backfillProfiles(uid, sock).catch((e) => console.log('wa backfill', e.message)), 40000).unref?.();
     }
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode;
@@ -552,6 +553,21 @@ async function retryLids() {
   } catch (e) { console.error('wa lid retry', e.message); }
 }
 setInterval(retryLids, 10 * 60 * 1000).unref();
+
+// after connecting: photo / About / username for the leads that chatted on this number and were never looked up
+async function backfillProfiles(uid, sock) {
+  const rows = await all(`SELECT * FROM leads WHERE wa_user=$1 AND wa_jid IS NOT NULL AND wa_info_at IS NULL
+    ORDER BY last_msg_at DESC NULLS LAST LIMIT 150`, [uid]);
+  let pics = 0;
+  for (const l of rows) {
+    if (sessions.get(uid)?.sock !== sock || sessions.get(uid)?.status !== 'open') return;
+    await q('UPDATE leads SET wa_info_at=now() WHERE id=$1', [l.id]);
+    await profileOf(sock, l, l.wa_jid).catch(() => {});
+    if ((await one('SELECT wa_pic FROM leads WHERE id=$1', [l.id]))?.wa_pic) pics++;
+    await new Promise((r) => setTimeout(r, 1500)); // gentle pace
+  }
+  if (rows.length) console.log('wa backfill', uid, 'leads', rows.length, 'photos', pics);
+}
 
 export function bootAll() {
   const base = path.join(DATA_DIR, 'wa');
