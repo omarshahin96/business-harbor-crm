@@ -478,6 +478,10 @@ export async function start(uid) {
         sess.status = 'disconnected'; sess.me = null; sess.error = 'فُصل الرقم من الهاتف';
         pushState(uid);
         notify(uid, 'wa', 'انفصل واتساب عن النظام، اربطه مرة أخرى من صفحة التكاملات');
+        all("SELECT id FROM users WHERE role='admin' AND active AND id<>$1", [uid]).then(async (admins) => {
+          const u = await one('SELECT name FROM users WHERE id=$1', [uid]);
+          for (const a of admins) await notify(a.id, 'wa', `انفصل رقم واتساب ${u?.name || ''} من الهاتف (الأجهزة المرتبطة). يحتاج إلى ربط من جديد`);
+        }).catch(() => {});
         return;
       }
       sess.status = 'connecting';

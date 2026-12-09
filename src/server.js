@@ -468,7 +468,16 @@ app.post('/api/wa/history/hide', wrap(async (req, res) => {
   await wa.historyHide(waOwner(req, req.body.uid), (req.body.jids || []).map(String), req.body.hidden !== false);
   res.json({ ok: true });
 }));
-app.post('/api/wa/logout', wrap(async (req, res) => { await wa.logout(waTarget(req)); res.json({ ok: true }); }));
+// disconnecting a number is for managers only; reps can link their own number but not unlink it
+app.post('/api/wa/logout', wrap(async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'فصل الرقم من صلاحية المدير فقط' });
+  const uid = waTarget(req);
+  await wa.logout(uid);
+  const u = await one('SELECT name FROM users WHERE id=$1', [uid]);
+  console.log('wa logout', uid, 'by', req.user.id);
+  for (const a of await all("SELECT id FROM users WHERE role='admin' AND active AND id<>$1", [req.user.id])) await notify(a.id, 'wa', `فصل ${req.user.name} رقم واتساب ${u?.name || ''}`);
+  res.json({ ok: true });
+}));
 
 // ---------- Facebook ----------
 app.post('/api/fb/connect', admin, wrap(async (req, res) => {

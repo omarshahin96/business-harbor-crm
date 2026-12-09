@@ -1314,4 +1314,5 @@ const I18N_EXTRA = {
   'جارٍ إرسال الملف…': 'Sending file…', 'رسالة صوتية': 'Voice note', 'فيديو': 'Video',
   'كتب العميل رقماً في المحادثة:': 'The client typed a number in the chat:', 'هل هو رقمه؟': 'Is it their number?', 'نعم، اعتمده كرقم العميل': 'Yes, save as their number', 'ليس رقمه': 'Not their number',
   'تم حفظ الرقم': 'Number saved', 'الرقم موجود عند عميل آخر، فدُمجت المحادثة في بطاقته': 'This number belongs to another lead; the chat was merged into it', 'لهذا العميل رقم بالفعل': 'This lead already has a number',
+  'فصل الرقم من صلاحية المدير': 'Only a manager can disconnect the number', 'فصل الرقم من صلاحية المدير فقط': 'Only a manager can disconnect a number',
 };
