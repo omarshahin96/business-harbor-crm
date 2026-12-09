@@ -1321,4 +1321,5 @@ const I18N_EXTRA = {
   'اضغط مرة أخرى لحذف التقرير': 'Click again to delete the report', 'كل التقارير المحفوظة': 'All saved reports', 'العملاء CSV': 'Leads CSV', 'الجدول CSV': 'Table CSV', 'جارٍ تحميل التقرير…': 'Loading report…',
   'يُحفظ التقرير بأرقامه الحالية ولا يتغير لاحقاً، حتى لو تغيّرت بيانات العملاء.': 'The report is saved with its current numbers and does not change later, even if lead data changes.',
   'لا توجد تقارير محفوظة بعد. اضبط التقرير ثم اضغط «حفظ التقرير».': 'No saved reports yet. Set up the report, then click “Save report”.', 'تقرير محفوظ': 'Saved report', 'كامل الفترة': 'All time', 'اكتب اسم التقرير': 'Enter a report name', 'للمدير فقط': 'Managers only',
+  'تنزيل PDF': 'Download PDF', 'الجدول Excel': 'Table (Excel)', 'العملاء Excel': 'Leads (Excel)', 'تقرير المبيعات': 'Sales report',
 };

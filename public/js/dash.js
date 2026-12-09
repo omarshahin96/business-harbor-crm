@@ -211,16 +211,17 @@ function reportHTML(L, TK, snap) {
   const red = (v, bad) => `<td class="n" style="${bad ? 'color:var(--bad);font-weight:700' : ''}">${v}</td>`;
   const conds = snap ? (snap.meta.conds || []) : rpConds().map(condLabel);
   const head = snap
-    ? `<div class="ph"><div><h2 dir="auto">${esc(snap.name)}</h2><p>تقرير محفوظ · ${esc(snap.meta.period)} · حُفظ ${dt(snap.created_at)} بواسطة ${esc(uName(snap.created_by))}${snap.note ? ' · ' + esc(snap.note) : ''}</p></div><div class="act">${rpTabs()}<button class="btn" id="rpBack">${ico('right', 's')}كل التقارير المحفوظة</button><button class="btn" id="rpLeadsCsv">${ico('dl', 's')}العملاء CSV</button><button class="btn" id="rpCsv">${ico('dl', 's')}الجدول CSV</button></div></div>
+    ? `<div class="ph"><div><h2 dir="auto">${esc(snap.name)}</h2><p>تقرير محفوظ · ${esc(snap.meta.period)} · حُفظ ${dt(snap.created_at)} بواسطة ${esc(uName(snap.created_by))}${snap.note ? ' · ' + esc(snap.note) : ''}</p></div><div class="act">${rpTabs()}<button class="btn" id="rpBack">${ico('right', 's')}كل التقارير المحفوظة</button><button class="btn pri" id="rpPdf">${ico('dl', 's')}تنزيل PDF</button><button class="btn" id="rpCsv">${ico('dl', 's')}الجدول Excel</button><button class="btn" id="rpLeadsCsv">${ico('dl', 's')}العملاء Excel</button></div></div>
 ${conds.length ? `<div class="tb2" style="margin:-6px 0 12px">${conds.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}${conds.length > 1 ? `<span class="tag o">${snap.meta.logic === 'or' ? 'أي شرط' : 'كل الشروط'}</span>` : ''}</div>` : ''}`
     : `<div class="ph"><div><h2>التقارير</h2><p>القمع، والسرعة، وأسباب الخسارة، وأداء كل بُعد</p></div><div class="act">${rpTabs()}</div></div>
 <div class="tb rptb"><div class="seg">${[[7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم'], [0, 'الكل'], ['c', 'فترة مخصصة']].map(([v, n]) => `<button data-rg="${v}" aria-pressed="${RP.range === v}">${n}</button>`).join('')}</div>
 ${RP.range === 'c' ? `<label class="sm">من <input type="date" id="rpFrom" value="${esc(RP.from)}"></label><label class="sm">إلى <input type="date" id="rpTo" value="${esc(RP.to)}"></label>` : ''}
 <button class="btn${conds.length ? ' on' : ''}" id="rpF">${ico('filter', 's')}تصفية متقدمة${conds.length ? ` <span class="k">${conds.length}</span>` : ''}</button>
 ${allViews().length ? `<select id="rpView" aria-label="من عرض محفوظ"><option value="">من عرض محفوظ…</option>${allViews().map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('')}</select>` : ''}
-<span class="end"><button class="btn" id="rpCsv">${ico('dl', 's')}تصدير</button><button class="btn pri" id="rpSaveB">${ico('save', 's')}حفظ التقرير</button></span></div>
+<span class="end"><button class="btn" id="rpPdf">${ico('dl', 's')}PDF</button><button class="btn" id="rpCsv">${ico('dl', 's')}Excel</button><button class="btn pri" id="rpSaveB">${ico('save', 's')}حفظ التقرير</button></span></div>
 ${conds.length ? `<div class="tb2" style="margin:0 0 12px">${conds.map((c, i) => `<span class="chip">${esc(c)}<button data-rpc="${i}" aria-label="إزالة الشرط">${ico('x', 's')}</button></span>`).join('')}${conds.length > 1 ? `<span class="tag o">${RP.filter.logic === 'or' ? 'أي شرط' : 'كل الشروط'}</span>` : ''}<button class="btn xs ghost" id="rpClr">مسح التصفية</button></div>` : ''}`;
-  return `<div class="page">${head}
+  const printHead = `<div class="prhead"><img src="/brand/logo" alt="" onerror="this.remove()"><div><b dir="auto">${esc(snap ? snap.name : 'تقرير المبيعات')}</b><span>${esc(snap ? snap.meta.period : rpPeriodLabel())}${conds.length ? ' · ' + conds.map(esc).join(' · ') : ''} · ${L.length} عميل · ${new Date(snap ? snap.created_at : Date.now()).toLocaleString(LOC)}</span></div></div>`;
+  return `<div class="page rpage">${printHead}${head}
 <div class="kpis">${K}</div>
 <div class="gd"><div class="card"><div class="hd"><h3>القمع مرحلةً بمرحلة</h3><p>العدد · من السابقة · من الإجمالي</p></div><div class="bd"><div class="fun">${fn.map(([n, v], i) => `<div class="r"><span>${esc(n)}</span><div class="bar"><div style="width:${Math.max(4, (v / Math.max(1, fn[0][1])) * 100)}%">${v}</div></div><span class="p">${i ? pct(v, fn[i - 1][1]) + '% · ' : ''}${pct(v, fn[0][1])}%</span></div>`).join('')}</div></div></div>
 <div class="card"><div class="hd"><h3>سرعة الرد الأول</h3><p>المهلة ${S.sla} دقيقة</p></div><div class="bd">${hbars(speed)}</div></div></div>
@@ -249,7 +250,16 @@ B.reports = (v) => {
   v.querySelectorAll('[data-rpc]').forEach((b) => (b.onclick = () => { RP.filter = { ...RP.filter, conds: rpConds() }; RP.filter.conds.splice(+b.dataset.rpc, 1); rpSave(); render(); }));
   const vw = $('rpView'); if (vw) vw.onchange = () => { const x = allViews().find((y) => y.id === vw.value); if (x) { RP.filter = structuredClone(x.filter || { logic: 'and', conds: [] }); rpSave(); toast('طُبّقت تصفية «' + x.name + '»'); render(); } };
   on('rpSaveB', saveReportDialog);
-  on('rpLeadsCsv', () => { const sn = SNAP[RP.open]; if (!sn) return; const rows = [['الاسم', 'الرقم', 'المرحلة', 'المندوب', 'المصدر', 'الحملة', 'القيمة', 'دخل في']].concat(sn.data.leads.map((l) => [l.name, l.phone ? '+' + l.phone : '', stName(l.stage), uName(l.agent_id), SRC[l.src] || l.src, l.campaign || '', l.value || 0, new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' ')])); download(`${sn.name}-leads.csv`, csv(rows)); });
+  on('rpPdf', () => {
+    const sn = RP.open && SNAP[RP.open];
+    const t0 = document.title;
+    document.title = (sn ? sn.name : 'تقرير ' + new Date().toISOString().slice(0, 10)).replace(/[\\/:*?"<>|]/g, '-');
+    document.body.classList.add('printing');
+    const done = () => { document.title = t0; document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    setTimeout(() => window.print(), 150);
+  });
+  on('rpLeadsCsv', () => { const sn = SNAP[RP.open]; if (!sn) return; const rows = [['الاسم', 'الرقم', 'المرحلة', 'المندوب', 'المصدر', 'الحملة', 'القيمة', 'دخل في']].concat(sn.data.leads.map((l) => [l.name, l.phone ? '+' + l.phone : '', stName(l.stage), uName(l.agent_id), SRC[l.src] || l.src, l.campaign || '', l.value || 0, new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' ')])); download(`${sn.name} - العملاء.csv`, csv(rows)); });
   v.querySelectorAll('[data-bd]').forEach((b) => (b.onclick = () => { RP.bd = b.dataset.bd; rpSave(); render(); }));
   const c = $('rpCsv'); if (c) c.onclick = () => { const rows = [...$('rpT').querySelectorAll('tr')].map((r) => [...r.children].map((x) => x.textContent.trim())); download(`report-${RP.bd}-${new Date().toISOString().slice(0, 10)}.csv`, csv(rows)); };
 };

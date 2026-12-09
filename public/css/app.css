@@ -602,3 +602,21 @@ nav.side .brand.img{background:#fff;border-radius:12px;padding:8px 10px;margin:0
 .rptb{margin-bottom:12px;flex-wrap:wrap;gap:8px}
 .rptb input[type=date]{height:34px;margin-inline-start:4px}
 .rptb select{height:34px;max-width:220px}
+
+/* report printing / PDF */
+.prhead{display:none}
+@media print{
+  @page{size:A4 landscape;margin:10mm}
+  body{background:#fff!important}
+  .side,.top,#toast,.rpage .ph .act,.rpage .rptb,.rpage .tb2 button,.rpage .tabs,.rpage details{display:none!important}
+  .app,main,.view,.page{display:block!important;height:auto!important;overflow:visible!important;padding:0!important;margin:0!important;max-width:none!important}
+  .prhead{display:flex!important;gap:14px;align-items:center;border-bottom:2px solid #26488A;padding-bottom:8px;margin-bottom:12px}
+  .prhead img{height:38px}
+  .prhead b{display:block;font-size:17px;color:#26488A}
+  .prhead span{font-size:11.5px;color:#555}
+  .rpage .ph{display:none!important}
+  .rpage .card,.rpage .kpi{box-shadow:none!important;border:1px solid #ddd!important;break-inside:avoid}
+  .rpage .kpis{grid-template-columns:repeat(4,1fr)!important}
+  .rpage table{font-size:11px}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
