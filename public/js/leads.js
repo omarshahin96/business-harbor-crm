@@ -187,7 +187,7 @@ function colDefs() {
 }
 function cell(l, k) {
   switch (k) {
-    case 'name': return `<div class="nm">${lav(l)}<span dir="auto">${esc(l.name)}</span>${l.unread ? `<span class="ubadge">${l.unread}</span>` : ''}${isLate(l) ? '<span class="tag bad">تجاوز المهلة</span>' : needsReply(l) ? '<span class="tag warn">بانتظار الرد</span>' : ''}</div>`;
+    case 'name': return `<div class="nm">${lav(l)}<span dir="auto">${esc(l.name)}${l.wa_username ? `<bdi class="wun" dir="ltr">@${esc(l.wa_username)}</bdi>` : ''}</span>${l.unread ? `<span class="ubadge">${l.unread}</span>` : ''}${isLate(l) ? '<span class="tag bad">تجاوز المهلة</span>' : needsReply(l) ? '<span class="tag warn">بانتظار الرد</span>' : ''}</div>`;
     case 'phone': return phoneH(l.phone);
     case 'stage': return stTag(l.stage) + (l.close_reason ? ` <span class="tag o">${esc(l.close_reason)}</span>` : '');
     case 'agent': return `<span class="row">${avatar(uName(l.agent_id), l.agent_id, 'sm')}${esc(uName(l.agent_id))}</span>`;

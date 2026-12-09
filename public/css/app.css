@@ -595,3 +595,6 @@ nav.side .brand.img{background:#fff;border-radius:12px;padding:8px 10px;margin:0
 
 .pnsug{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fff7e6;border-bottom:1px solid #f3dfb5;padding:8px 18px;font-size:13px}
 .pnsug span{flex:1;min-width:200px}
+
+.wun{display:block;font-size:11.5px;font-weight:500;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cv .wun{display:inline;font-size:11px}

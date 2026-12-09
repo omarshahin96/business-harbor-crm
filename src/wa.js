@@ -178,9 +178,13 @@ async function handleMessage(uid, sock, m, type = 'notify') {
     emit('msg', { lead: cur.id, name: cur.name, text: body.slice(0, 120), isNew },
       (u) => (cur.agent_id ? u.id === cur.agent_id : u.role === 'admin') || (isNew && u.role === 'admin'));
   }
-  emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [lead.id]));
   const uname = !fromMe && (UNAMES.get(m.key.id) || m.key.remoteJidUsername || m.key.senderUsername);
-  if (uname) await q('UPDATE leads SET wa_username=$2 WHERE id=$1 AND wa_username IS DISTINCT FROM $2', [lead.id, String(uname).replace(/^@/, '')]);
+  if (uname) {
+    const r = await q('UPDATE leads SET wa_username=$2 WHERE id=$1 AND wa_username IS DISTINCT FROM $2', [lead.id, String(uname).replace(/^@/, '').slice(0, 100)]);
+    if (r.rowCount) { console.log('wa username saved', lead.id); await log(lead.id, `اسم المستخدم في واتساب: @${String(uname).replace(/^@/, '')}`); }
+  }
+  // refresh open screens only after everything about this message is saved
+  emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [lead.id]));
   enrich(sock, lead.id, { phone, pushName: fromMe ? null : m.pushName, jid }).catch((e) => console.error('wa enrich', e.message));
 }
 
