@@ -95,11 +95,31 @@ app.get('/api/leads/:id', wrap(async (req, res) => {
   const l = await getLead(req);
   if (l.unread && l.agent_id === req.user.id) { await q('UPDATE leads SET unread=0 WHERE id=$1', [l.id]); l.unread = 0; emitLead(l); }
   const [messages, tasks, activity] = await Promise.all([
-    all('SELECT id,dir,body,by_user,created_at,pinned,edited_at FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
+    all('SELECT id,dir,body,by_user,created_at,pinned,edited_at,media,mtype FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
     all('SELECT * FROM tasks WHERE lead_id=$1 ORDER BY done, due_at', [l.id]),
     all('SELECT * FROM activity WHERE lead_id=$1 ORDER BY id DESC LIMIT 200', [l.id]),
   ]);
   res.json({ ...l, pn_hidden: !!(l.wa_jid && l.wa_jid.endsWith('@lid') && !l.phone), value: Number(l.value), messages, tasks, activity, wa_open: wa.isOpen(l.agent_id) || wa.isOpen(l.wa_user) });
+}));
+// WhatsApp profile photo and chat media (images, voice notes, files)
+const sendFile = (res, file, type) => res.set('Cache-Control', 'private, max-age=86400').type(type).sendFile(path.resolve(file), (e) => { if (e && !res.headersSent) res.status(404).end(); });
+app.get('/api/leads/:id/photo', wrap(async (req, res) => {
+  const l = await getLead(req);
+  if (!l.wa_pic) return res.status(404).end();
+  sendFile(res, path.join(wa.PIC_DIR, `${l.id}.jpg`), 'jpg');
+}));
+app.get('/api/media/:mid', wrap(async (req, res) => {
+  const m = await one('SELECT lead_id, media FROM messages WHERE id=$1', [req.params.mid]);
+  if (!m?.media) return res.status(404).end();
+  req.params.id = m.lead_id; await getLead(req);
+  const ext = path.extname(m.media).slice(1);
+  if (req.query.dl) res.attachment(m.media);
+  sendFile(res, path.join(wa.MEDIA_DIR, path.basename(m.media)), ext);
+}));
+app.post('/api/leads/:id/wa-refresh', wrap(async (req, res) => {
+  const l = await getLead(req);
+  const ok = await wa.refreshProfile(l);
+  res.json({ ok, lead: await one('SELECT wa_pic, wa_about, wa_username FROM leads WHERE id=$1', [l.id]) });
 }));
 app.post('/api/leads', wrap(async (req, res) => {
   const b = req.body;

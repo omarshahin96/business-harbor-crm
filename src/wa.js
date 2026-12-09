@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers,
   isJidGroup, isJidBroadcast, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser,
+  downloadMediaMessage, USyncQuery, USyncUser,
 } from '@whiskeysockets/baileys';
 import { q, one, all, getSettings, findLeadByPhone, log, normPhone } from './db.js';
 import { createLead, notify, resolveNotifs } from './leads.js';
@@ -41,6 +42,40 @@ function textOf(m) {
   if (inner.buttonsResponseMessage) return inner.buttonsResponseMessage.selectedDisplayText || '[ردّ]';
   if (inner.listResponseMessage) return inner.listResponseMessage.title || '[ردّ]';
   return null; // reactions, protocol messages, etc.
+}
+
+// ---------- media (images, voice notes, videos, files, stickers) saved so the CRM shows them like WhatsApp Web
+export const MEDIA_DIR = path.join(DATA_DIR, 'media');
+export const PIC_DIR = path.join(DATA_DIR, 'pics');
+const MEDIA_MAX = 16 * 1024 * 1024;
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'application/pdf': 'pdf' };
+function mediaOf(m) {
+  const msg = m.message || {};
+  const inner = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message || msg.documentWithCaptionMessage?.message || msg;
+  for (const [k, t] of [['imageMessage', 'image'], ['videoMessage', 'video'], ['audioMessage', 'audio'], ['documentMessage', 'doc'], ['stickerMessage', 'sticker']]) {
+    const x = inner[k];
+    if (x) {
+      const mime = String(x.mimetype || '').split(';')[0];
+      const ext = EXT[mime] || (x.fileName && /\.([a-z0-9]{1,5})$/i.exec(x.fileName)?.[1]?.toLowerCase()) || mime.split('/')[1]?.replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
+      return { type: t, ext, size: Number(x.fileLength) || 0, inner: { ...m, message: inner } };
+    }
+  }
+  return null;
+}
+async function saveMedia(uid, sock, m) {
+  const md = mediaOf(m);
+  if (!md || md.size > MEDIA_MAX || !m.key?.id) return null;
+  try {
+    const buf = await Promise.race([
+      downloadMediaMessage(md.inner, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage, logger: pino({ level: 'silent' }) }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 45000)),
+    ]);
+    if (!buf?.length) return null;
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const name = `${uid}_${String(m.key.id).replace(/[^A-Za-z0-9_-]/g, '')}.${md.ext}`;
+    fs.writeFileSync(path.join(MEDIA_DIR, name), buf);
+    return { media: name, mtype: md.type };
+  } catch (e) { console.log('wa media failed', md.type, e.message); return null; }
 }
 
 async function phoneOf(sock, key) {
@@ -111,8 +146,9 @@ async function handleMessage(uid, sock, m, type = 'notify') {
     isNew = true;
     console.log('wa new lead', lead.id, phone ? 'pn' : 'lid');
   }
-  await q('INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',
-    [lead.id, fromMe ? 'out' : 'in', body, m.key.id, uid, ts]);
+  const med = type === 'notify' ? await saveMedia(uid, sock, m) : null;
+  await q('INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at,media,mtype) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING',
+    [lead.id, fromMe ? 'out' : 'in', body, m.key.id, uid, ts, med?.media || null, med?.mtype || null]);
   if (fromMe) {
     await q(`UPDATE leads SET last_msg_at=$2,last_msg_text=$3,last_msg_dir='out',last_out_at=$2,unread=0,sla_notified=false,
       wa_jid=$4,wa_user=$5,
@@ -134,6 +170,8 @@ async function handleMessage(uid, sock, m, type = 'notify') {
       (u) => (cur.agent_id ? u.id === cur.agent_id : u.role === 'admin') || (isNew && u.role === 'admin'));
   }
   emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [lead.id]));
+  const uname = !fromMe && (m.key.remoteJidUsername || m.key.senderUsername);
+  if (uname) await q('UPDATE leads SET wa_username=$2 WHERE id=$1 AND wa_username IS DISTINCT FROM $2', [lead.id, String(uname).replace(/^@/, '')]);
   enrich(sock, lead.id, { phone, pushName: fromMe ? null : m.pushName, jid }).catch((e) => console.error('wa enrich', e.message));
 }
 
@@ -173,12 +211,51 @@ async function attachPhone(jid, phone) {
   }
 }
 
+const timeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+// what WhatsApp Web shows on a contact: photo, About line, username
+async function profileOf(sock, l, jid) {
+  const sets = {};
+  const url = await timeout(sock.profilePictureUrl(jid, 'image').catch(() => null), 10000);
+  if (url) {
+    const r = await fetch(url).catch(() => null);
+    if (r?.ok) {
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > 500 && buf.length < 5e6) {
+        fs.mkdirSync(PIC_DIR, { recursive: true });
+        fs.writeFileSync(path.join(PIC_DIR, `${l.id}.jpg`), buf);
+        sets.wa_pic = Date.now();
+      }
+    }
+  } else if (l.wa_pic) sets.wa_pic = null; // photo removed or hidden: fall back to initials
+  try {
+    const qy = new USyncQuery().withStatusProtocol().withUsernameProtocol();
+    qy.withUser(new USyncUser().withId(jid));
+    const res = await timeout(sock.executeUSyncQuery(qy), 10000);
+    const u = res?.list?.[0];
+    if (u) {
+      const about = typeof u.status === 'object' ? u.status?.status : u.status;
+      if (about && about !== l.wa_about) sets.wa_about = String(about).slice(0, 500);
+      if (u.username && u.username !== l.wa_username) sets.wa_username = String(u.username).replace(/^@/, '').slice(0, 100);
+      console.log('wa profile', l.id, 'fields:', Object.keys(u).join(','), 'pic:', !!url);
+    }
+  } catch (e) { console.log('wa usync', e.message); }
+  const keys = Object.keys(sets);
+  if (keys.length) {
+    await q(`UPDATE leads SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} WHERE id=$1`, [l.id, ...keys.map((k) => sets[k])]);
+    emitLead(l);
+  }
+}
+
 async function enrich(sock, leadId, { phone, pushName, jid }) {
   let l = await one('SELECT * FROM leads WHERE id=$1', [leadId]);
   if (!l) return;
   if (phone && !l.phone && jid) { await attachPhone(jid, phone); l = await one('SELECT * FROM leads WHERE id=$1', [leadId]); if (!l) return; }
   const sets = {};
   if (pushName && PLACEHOLDER(l) && pushName.trim()) sets.name = pushName.trim().slice(0, 120);
+  if (sock && jid && (!l.wa_info_at || Date.now() - new Date(l.wa_info_at) > 24 * 3600e3)) {
+    await q('UPDATE leads SET wa_info_at=now() WHERE id=$1', [leadId]);
+    await profileOf(sock, l, jid).catch((e) => console.log('wa profile', e.message));
+  }
   // business accounts publish an email, website, address and description: copy what the lead is missing (once per run)
   if (!probed.has(leadId) && sock && jid) {
     probed.add(leadId);
@@ -409,7 +486,7 @@ export async function start(uid) {
     }
   });
   sock.ev.on('lid-mapping.update', (x) => { const list = Array.isArray(x) ? x : [x]; for (const { lid, pn } of list) if (lid && pn) attachPhone(lid, pn.split('@')[0].split(':')[0]).catch(() => {}); });
-  const onContacts = (cs) => { for (const c of cs || []) { const lid = c.lid || (c.id?.endsWith('@lid') ? c.id : null); const pn = c.phoneNumber || (c.id?.endsWith('@s.whatsapp.net') ? c.id : null); if (lid && pn) attachPhone(lid, pn.split('@')[0].split(':')[0]).catch(() => {}); } };
+  const onContacts = (cs) => { for (const c of cs || []) { if (c.username) { const j = c.lid || c.id; if (j) q('UPDATE leads SET wa_username=$2 WHERE wa_jid=$1 AND wa_username IS NULL', [j, String(c.username).replace(/^@/, '')]).catch(() => {}); } const lid = c.lid || (c.id?.endsWith('@lid') ? c.id : null); const pn = c.phoneNumber || (c.id?.endsWith('@s.whatsapp.net') ? c.id : null); if (lid && pn) attachPhone(lid, pn.split('@')[0].split(':')[0]).catch(() => {}); } };
   sock.ev.on('contacts.upsert', onContacts);
   sock.ev.on('contacts.update', onContacts);
   sock.ev.on('messaging-history.set', (h) => ingestHistory(uid, h, sock).catch((e) => console.error('wa history', e)));
@@ -485,4 +562,15 @@ export function bootAll() {
 }
 
 export const isOpen = (uid) => sessions.get(uid)?.status === 'open';
-export const __test = { attachPhone, enrich, phoneFromMsg };
+export const __test = { attachPhone, enrich, phoneFromMsg, mediaOf, profileOf };
+
+// refresh a lead's photo / About / username on demand
+export async function refreshProfile(lead) {
+  const s = sessions.get(lead.wa_user) || sessions.get(lead.agent_id);
+  if (!s?.sock || s.status !== 'open') return false;
+  const jid = lead.wa_jid || (lead.phone ? normPhone(lead.phone) + '@s.whatsapp.net' : null);
+  if (!jid) return false;
+  await q('UPDATE leads SET wa_info_at=now() WHERE id=$1', [lead.id]);
+  await profileOf(s.sock, lead, jid);
+  return true;
+}

@@ -1303,4 +1303,8 @@ const I18N_EXTRA = {
   'الرياض': 'Riyadh', 'جدة': 'Jeddah', 'دبي': 'Dubai', 'المدينة': 'City', 'الخدمة': 'Service',
   'أول تواصل مع العميل': 'First contact with the lead', 'نموذج فيسبوك': 'Facebook form',
   'غير موزع': 'Unassigned', 'مدير': 'Admin', 'مندوب': 'Sales rep',
+  'صورة العميل في واتساب': 'Client photo on WhatsApp', 'اسم المستخدم في واتساب': 'WhatsApp username', 'النبذة في واتساب': 'WhatsApp About',
+  'تحديث بيانات واتساب (الصورة والنبذة)': 'Refresh WhatsApp details (photo, About)', 'جارٍ تحديث بيانات واتساب…': 'Refreshing WhatsApp details…',
+  'رقم واتساب غير متصل': 'WhatsApp number is not connected', 'تم التحديث': 'Updated', 'لا توجد صورة أو نبذة ظاهرة لهذا العميل': 'This client shows no photo or About',
+  'ملف': 'File', 'صورة': 'Image', 'ملصق': 'Sticker',
 };

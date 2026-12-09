@@ -28,6 +28,17 @@ function nextStage(l) {
   return os.slice(i + 1).find((s) => s.id !== 'noans') || stO(firstOf('won'));
 }
 
+// ---------- WhatsApp media inside the chat ----------
+function mediaHTML(m) {
+  const u = `/api/media/${m.id}`, cap = String(m.body || '').replace(/^\[[^\]]+\]\s*/, '').trim();
+  const c = cap ? `<div class="mcap" dir="auto">${esc(cap)}</div>` : '';
+  if (m.mtype === 'image') return `<a href="${u}" target="_blank" rel="noopener"><img class="mimg" src="${u}" alt="صورة" loading="lazy"></a>${c}`;
+  if (m.mtype === 'sticker') return `<img class="mstk" src="${u}" alt="ملصق" loading="lazy">`;
+  if (m.mtype === 'video') return `<video class="mimg" src="${u}" controls preload="metadata"></video>${c}`;
+  if (m.mtype === 'audio') return `<audio class="maud" src="${u}" controls preload="none"></audio>`;
+  return `<a class="mdoc" href="${u}?dl=1">${ico('link', 's')}<span dir="auto">${esc(cap || 'ملف')}</span></a>`;
+}
+
 // ---------- the panel ----------
 function drawLead() {
   const l = LD, k = kind(l.stage), el = $('lp');
@@ -35,8 +46,9 @@ function drawLead() {
   const os = openStages(), ci = os.findIndex((s) => s.id === l.stage);
   const notes = (l.messages || []).filter((m) => m.dir === 'nt'), openT = (l.tasks || []).filter((t) => !t.done);
   el.innerHTML = `<div class="lph"><div class="r1">
-${avatar(l.name, undefined, 'lg')}
+${l.wa_pic ? `<a href="/api/leads/${l.id}/photo?v=${l.wa_pic}" target="_blank" rel="noopener" title="صورة العميل في واتساب">${lav(l, 'lg')}</a>` : lav(l, 'lg')}
 <div class="nm"><h2><span dir="auto">${esc(l.name)}</span>${stTag(l.stage)}${l.close_reason ? `<span class="tag ${k === 'lost' ? 'bad' : 'o'}">${esc(l.close_reason)}</span>` : ''}${(l.tags || []).map((t) => `<span class="tag sec">${esc(t)}</span>`).join('')}</h2>
+${l.wa_username || l.wa_about ? `<div class="wainfo">${l.wa_username ? `<bdi class="wau" dir="ltr" title="اسم المستخدم في واتساب">@${esc(l.wa_username)}</bdi>` : ''}${l.wa_about ? `<span class="waab" dir="auto" title="النبذة في واتساب">${esc(l.wa_about)}</span>` : ''}</div>` : ''}
 <div class="meta">${l.phone ? `<a data-copy="+${esc(l.phone)}" title="نسخ الرقم">${ico('phone', 's')}${phoneH(l.phone)}</a><a href="${waLink(l.phone)}" target="_blank" rel="noopener">${ico('wa', 's')}واتساب</a>` : l.pn_hidden ? '<span class="tag warn" title="العميل أخفى رقمه في واتساب. يظهر تلقائياً إذا أرسله واتساب لاحقاً، أو اطلبه منه واكتبه في خانة الرقم.">الرقم مخفي من واتساب</span>' : '<span>بدون رقم</span>'}${l.email ? `<a href="mailto:${esc(l.email)}">${ico('mail', 's')}<bdi dir="ltr">${esc(l.email)}</bdi></a>` : ''}<span>${esc(SRC[l.src] || l.src)}${l.campaign ? ' · ' + esc(l.campaign) : ''}</span><span>${avatar(uName(l.agent_id), l.agent_id, 'sm')} ${esc(uName(l.agent_id))}</span><span>دخل ${dt(l.created_at)}</span></div></div>
 <div class="acts">
 ${k === 'open' ? `<button class="btn" id="lpCall">${ico('phone', 's')}اتصلت${l.attempts ? ` <span class="k">${l.attempts}/3</span>` : ''}</button>` : ''}
@@ -45,6 +57,7 @@ ${nx ? `<button class="btn ${kind(nx.id) === 'won' ? 'good' : 'pri'}" id="lpNext
 <div class="popw"><button class="ib" id="lpMenuB" aria-label="إجراءات أخرى">${ico('dots')}</button>${lpMenu ? `<div class="pop end">
 ${k !== 'open' ? `<button class="mi" data-go="${esc(os[1]?.id || 'new')}">إعادة فتح البطاقة</button><hr>` : ''}
 <button class="mi" id="lpCopyLink">${ico('link', 's')}نسخ رابط البطاقة</button>
+${l.wa_jid || l.phone ? `<button class="mi" id="lpWaRef">${ico('wa', 's')}تحديث بيانات واتساب (الصورة والنبذة)</button>` : ''}
 ${isAdmin() ? `<hr><button class="mi danger" id="lpDel">${ico('trash', 's')}حذف العميل نهائياً</button>` : ''}</div>` : ''}</div>
 <button class="ib" id="lpPrev" aria-label="العميل السابق" ${i <= 0 ? 'disabled' : ''}>${ico('right')}</button><button class="ib" id="lpNextL" aria-label="العميل التالي" ${i < 0 || i >= navList.length - 1 ? 'disabled' : ''}>${ico('left')}</button>
 <button class="x" id="lpX" aria-label="إغلاق">×</button></div></div>
@@ -55,6 +68,11 @@ ${l.escalated && !isClosed(l) ? `<div class="escbar">${ico('flag', 's')}<b>3 م�
 <div class="lpm"><div class="tabs" role="tablist">${[['all', 'كل النشاط'], ['wa', 'واتساب'], ['notes', `الملاحظات${notes.length ? ` <span class="tag">${notes.length}</span>` : ''}`], ['tasks', `المهام${openT.length ? ` <span class="tag ${openT.some((t) => tState(false, t.due_at) === 'over') ? 'bad' : 'pri'}">${openT.length}</span>` : ''}`], ['log', 'السجل']].map(([kk, n]) => `<button role="tab" data-lt="${kk}" aria-selected="${lpTab === kk}">${n}</button>`).join('')}</div>
 ${tabBody(l, 'l')}</div></div>`;
   bindLead(el, l);
+}
+
+async function waRefresh(l) {
+  toast('جارٍ تحديث بيانات واتساب…');
+  try { const r = await api(`/api/leads/${l.id}/wa-refresh`, { method: 'POST' }); if (!r.ok) return toast('رقم واتساب غير متصل', 'bad'); Object.assign(LD, r.lead); drawLead(); toast(r.lead.wa_pic || r.lead.wa_about ? 'تم التحديث' : 'لا توجد صورة أو نبذة ظاهرة لهذا العميل'); } catch (e) { toast(e.message, 'bad'); }
 }
 
 function detailsHTML(l) {
@@ -94,7 +112,7 @@ function noteHTML(m) {
 function msgHTML(m) {
   if (m.dir === 'nt') return noteHTML(m);
   if (m.dir === 'sys') return `<div class="msg sys" dir="auto">${esc(m.body)}<time>${dt(m.created_at)}</time></div>`;
-  return `<div class="msg ${m.dir}" dir="auto">${esc(m.body)}<time>${hm(T(m.created_at))}${m.dir === 'out' && m.by_user ? ' · ' + esc(uName(m.by_user)) : ''}</time></div>`;
+  return `<div class="msg ${m.dir}${m.media ? ' hasm' : ''}" dir="auto">${m.media ? mediaHTML(m) : esc(m.body)}<time>${hm(T(m.created_at))}${m.dir === 'out' && m.by_user ? ' · ' + esc(uName(m.by_user)) : ''}</time></div>`;
 }
 function evtHTML(a) {
   if (a.text.startsWith('اتصال:')) { const no = a.text.includes('لم يردّ') || a.text.includes('مردش'); return `<div class="callc${no ? ' no' : ''}"><span class="ic">${ico('phone', 's')}</span><div><b>${esc(a.text.replace('اتصال: ', ''))}</b><div class="xs muted">${a.user_id ? esc(uName(a.user_id)) + ' · ' : ''}${dt(a.created_at)}</div></div></div>`; }
@@ -185,6 +203,7 @@ function bindLead(el, l) {
   on('lpPrev', () => openLead(navList[navList.indexOf(l.id) - 1]));
   on('lpNextL', () => openLead(navList[navList.indexOf(l.id) + 1]));
   on('lpCopyLink', () => { lpMenu = false; copy(`${location.origin}/#leads?lead=${l.id}`); drawLead(); });
+  on('lpWaRef', () => { lpMenu = false; waRefresh(l); });
   on('escGo', () => { const a = +$('escA').value; if (!a) return; patchLead(l, { agent_id: a, tags: uniq([...(l.tags || []), 'Round 2']) }, 'تم النقل إلى ' + uName(a)); });
   el.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { lpMenu = false; moveStage(l, b.dataset.go); }));
   el.querySelectorAll('[data-lt]').forEach((b) => (b.onclick = () => { lpTab = b.dataset.lt; if (lpTab === 'notes') comp = 'nt'; else if (lpTab === 'wa') comp = 'wa'; editNote = null; drawLead(); }));

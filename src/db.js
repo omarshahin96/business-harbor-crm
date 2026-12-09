@@ -86,6 +86,12 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS won_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS lost_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_username text;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_about text;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_pic bigint;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_info_at timestamptz;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS media text;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS mtype text;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS prefs jsonb NOT NULL DEFAULT '{}';
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'followup';
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS priority text NOT NULL DEFAULT 'normal';

@@ -38,6 +38,8 @@ const isAdmin = () => ME?.role === 'admin';
 const uName = (id) => USERS.find((u) => u.id === +id)?.name || 'غير موزّع';
 const uColor = (id) => (id ? PAL[(+id * 3) % PAL.length] : '#9ba1b8');
 const ini = (n) => esc(String(n || '?').replace(/^\+/, '').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase());
+// a lead's avatar: their WhatsApp photo when we have it, initials otherwise
+const lav = (l, cls = '') => l.wa_pic ? `<span class="av ph ${cls}" style="--c:${colorOf(l.name)};background-image:url('/api/leads/${l.id}/photo?v=${l.wa_pic}')" title="${esc(l.name)}">${ini(l.name)}</span>` : avatar(l.name, undefined, cls);
 const avatar = (name, id, cls = '') => `<span class="av ${cls}" style="--c:${id === undefined ? colorOf(name) : uColor(id)}" title="${esc(name)}">${ini(name)}</span>`;
 const colorOf = (s) => { let h = 0; for (const c of String(s || '')) h = (h * 31 + c.charCodeAt(0)) | 0; return PAL[Math.abs(h) % PAL.length]; };
 const ago = (t) => { if (!t) return '—'; const m = Math.max(0, Math.round((Date.now() - t) / MIN)); return m < 1 ? 'الآن' : m < 60 ? m + ' د' : m < 1440 ? Math.round(m / 60) + ' س' : m < 43200 ? Math.round(m / 1440) + ' يوم' : Math.round(m / 43200) + ' شهر'; };
