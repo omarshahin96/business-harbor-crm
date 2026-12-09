@@ -1283,6 +1283,7 @@ const I18N_EXTRA = {
   'حفظ لي': 'Save for me', 'اعتماد للفريق كله': 'Apply to whole team', 'استعادة الافتراضي': 'Restore default', 'تم حفظ شكل البطاقة ✓': 'Card layout saved ✓',
   'أصبح هذا الشكل الافتراضي للفريق ✓': 'This is now the team default ✓', 'لا يوجد عملاء للمعاينة': 'No leads to preview', 'دخل': 'In', 'الرد الأول': 'First reply', 'أعلى': 'Up', 'أسفل': 'Down',
   'عرض {n} عميل محتمل': 'Show {n} leads', 'عميل صالح': 'valid leads', 'عميل محتمل صالح': 'valid leads',
+  'تنظيف بيانات التجارب…': 'Clean up test data…', 'تنظيف بيانات التجارب': 'Clean up test data', 'حدّد ما تريد حذفه نهائياً. ليدات واتساب غير محددة افتراضياً.': 'Pick what to delete for good. WhatsApp leads are not selected by default.', 'لن يُحذف إلا ما تحدده': 'only what you tick is deleted', 'مهام غير مرتبطة بعميل': 'Tasks not linked to a lead', 'كل التنبيهات القديمة': 'All old notifications', 'التقارير المحفوظة': 'Saved reports', 'حذف المحدد': 'Delete selected', 'أخرى': 'Other', 'لا يوجد عملاء.': 'No leads.',
   'المحادثات القديمة': 'Old chats', 'لم تُستورد': 'not imported', 'مستوردة': 'Imported', 'كلها مستوردة': 'All imported', 'تحديد الكل': 'Select all',
   'استيراد {n} كعملاء': 'Import {n} as leads', 'استيراد كعملاء': 'Import as leads', 'إخفاء من القائمة': 'Hide from list', 'فتح العميل': 'Open lead',
   'ابحث بالاسم أو الرقم أو نص الرسالة': 'Search by name, number or message text', 'أنت:': 'You:', 'رسالة': 'messages', 'جهة اتصال بدون رقم ظاهر': 'Contact with hidden number',

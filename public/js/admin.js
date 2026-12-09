@@ -26,7 +26,7 @@ ${USERS.map((u) => { const w = WA.find((x) => x.uid === u.id); return `<tr><td><
 <td>${w?.status === 'open' ? '<span class="tag good">متصل</span>' : '<span class="tag o">غير متصل</span>'}</td><td><input type="checkbox" data-ua="${u.id}"${u.active ? ' checked' : ''}${u.id === ME.id ? ' disabled' : ''} aria-label="نشط"></td><td><button class="btn xs" data-upw="${u.id}">${ico('key', 's')}كلمة المرور</button></td></tr>`; }).join('')}</tbody></table></div>`)
     + `<div style="height:14px"></div>` + scard('رابط دعوة', 'أنشئ رابطاً وأرسله؛ كل من يفتحه ينشئ حسابه بنفسه باسمه وبريده وكلمة مروره. اختر هل الرابط لشخص واحد أو لعدة أشخاص (مثلاً تبعته في جروب الفريق).', inviteCard())
     + `<div style="height:14px"></div>` + scard('إضافة عضو يدوياً', 'بكلمة مرور مؤقتة يغيّرها العضو عند أول دخول', `<form id="uAdd" class="row wrap"><input id="nuN" placeholder="الاسم" required><input id="nuE" type="email" dir="ltr" placeholder="email@example.com" required><input id="nuP" type="text" dir="ltr" placeholder="كلمة المرور (8 أحرف أو أكثر)" required minlength="8"><select id="nuR">${opt([['agent', 'مندوب مبيعات'], ['admin', 'مدير']], 'agent')}</select><select id="nuL">${opt([['ar', 'العربية'], ['tr', 'التركية'], ['en', 'الإنجليزية']], 'ar')}</select><button class="btn pri">${ico('plus', 's')}إضافة</button></form>`)
-    + `<div style="height:14px"></div>` + scard('بيانات تجريبية', 'عملاء ومحادثات وملاحظات ومهام وهمية لتجربة النظام. لا تؤثر على العملاء الحقيقيين ويمكن حذفها بضغطة.', `<div class="row wrap"><button class="btn" id="demoAdd">${ico('plus', 's')}إضافة بيانات تجريبية</button><button class="btn danger" id="demoDel">${ico('trash', 's')}حذف البيانات التجريبية</button></div>`)
+    + `<div style="height:14px"></div>` + scard('بيانات تجريبية', 'عملاء ومحادثات وملاحظات ومهام وهمية لتجربة النظام. لا تؤثر على العملاء الحقيقيين ويمكن حذفها بضغطة.', `<div class="row wrap"><button class="btn" id="demoAdd">${ico('plus', 's')}إضافة بيانات تجريبية</button><button class="btn danger" id="demoDel">${ico('trash', 's')}حذف البيانات التجريبية</button><button class="btn" id="cleanB">${ico('trash', 's')}تنظيف بيانات التجارب…</button></div>`)
     + `<div style="height:14px"></div>` + scard('شعار الشركة', 'يظهر في القائمة الجانبية وشاشة الدخول وأيقونة المتصفح. ارفع الشعار الكامل (PNG أو SVG أو JPG، يُفضَّل بخلفية شفافة)، ويُقصّ الرمز تلقائياً للقائمة المصغّرة.', `<div class="brandup"><div class="pv">${S.brand ? `<span class="w"><img src="/brand/logo?v=${S.brand.v}" alt=""></span><span class="d"><img src="/brand/mark?v=${S.brand.v}" alt=""></span>` : '<span class="sm faint">لا يوجد شعار مرفوع</span>'}</div><span class="grow"></span><label class="sm">موضع الرمز في الشعار <select id="brPos">${opt([['right', 'يمين'], ['left', 'يسار'], ['all', 'الشعار كله رمز']], 'right')}</select></label><label class="btn pri">${ico('plus', 's')}${S.brand ? 'تغيير الشعار' : 'رفع الشعار'}<input type="file" id="brFile" accept="image/png,image/svg+xml,image/jpeg,image/webp" hidden></label>${S.brand ? `<button class="btn danger" id="brDel">${ico('trash', 's')}إزالة</button>` : ''}</div>`),
   dist: () => `<div class="g2">${scard('طريقة التوزيع', 'لمن يذهب العميل الجديد؟', `<div class="opts">${[['rr', 'بالتناوب', 'كل عميل لمندوب المبيعات صاحب الدور'], ['weighted', 'بالوزن', 'حسب الوزن الذي تحدده لكل مندوب في تبويب الفريق'], ['load', 'الأقل ضغطاً', 'لمندوب المبيعات صاحب أقل عدد من العملاء المفتوحين']].map(([k, n, d]) => `<label class="opt"><input type="radio" name="meth" value="${k}"${S.method === k ? ' checked' : ''}><span><b>${n}</b><small>${d}</small></span></label>`).join('')}</div>`)}
 ${scard('المهلة والتكرار', '', `<div class="form"><label class="f"><span>مهلة الرد الأول (دقيقة)</span><input type="number" id="sla" value="${S.sla}" min="1" style="width:110px"><small>بعدها تتحول البطاقة إلى اللون الأحمر ويصل تنبيه.</small></label>
@@ -115,6 +115,7 @@ B.settings = (v) => {
   on('brDel', 'onclick', async (e) => { const b = e.currentTarget; if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'اضغط مرة أخرى للتأكيد'; return; } if (await tryApi(() => api('/api/brand', { method: 'DELETE' }))) location.reload(); });
   on('demoAdd', 'onclick', async () => { const r = await tryApi(() => api('/api/demo', { method: 'POST' })); if (r) { toast(r.added ? `تمت إضافة ${r.added} عميل تجريبي` : 'البيانات التجريبية موجودة بالفعل'); refresh(); } });
   on('demoDel', 'onclick', async (e) => { const b = e.currentTarget; if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'متأكد؟ اضغط مرة أخرى'; return; } const r = await tryApi(() => api('/api/demo', { method: 'DELETE' })); if (r) { toast(`تم حذف ${r.removed} عميل تجريبي`); refresh(); } });
+  on('cleanB', 'onclick', cleanupDialog);
   // api keys
   on('kAdd', 'onsubmit', async (e) => { e.preventDefault(); const r = await tryApi(() => api('/api/keys', { method: 'POST', body: { name: $('kN').value } })); if (r) { NEWKEY = r.key; KEYS = null; render(); } });
   on('kCopy', 'onclick', () => copy(NEWKEY));
@@ -289,4 +290,31 @@ async function brandFromFile(file, pos) {
   ix.fillStyle = '#fff'; ix.fillRect(0, 0, 512, 512); ix.imageSmoothingQuality = 'high';
   ix.drawImage(c, mx0, my0, mw, mh, (512 - mw * k2) / 2, (512 - mh * k2) / 2, mw * k2, mh * k2);
   return { logo, mark, icon: ic.toDataURL('image/png') };
+}
+
+// ---------- cleanup of test data: the manager picks; nothing is pre-selected that came from a linked WhatsApp number ----------
+async function cleanupDialog() {
+  const d = await tryApi(() => api('/api/cleanup')); if (!d) return;
+  const grp = {};
+  for (const l of d.leads) { const k = l.src === 'wa' ? 'wa' + (l.wa_user || 0) : l.src; (grp[k] ||= []).push(l); }
+  const title = (k) => k.startsWith('wa') ? `واتساب · رقم ${esc(uName(+k.slice(2)) || '—')}` : esc(SRC[k] || k);
+  const keys = Object.keys(grp).sort((a, b) => (a.startsWith('wa') ? 1 : 0) - (b.startsWith('wa') ? 1 : 0));
+  const row = (l, on) => `<label class="cl-r"><input type="checkbox" class="clL" value="${l.id}"${on ? ' checked' : ''}><span dir="auto">${esc(l.name)}</span><span class="muted sm">${l.phone ? '+' + esc(l.phone) + ' · ' : ''}${l.msgs} رسالة · ${l.tasks} مهمة · ${dt(l.created_at)}</span></label>`;
+  const sec = (k) => { const wa = k.startsWith('wa'); return `<div class="cl-g"><label class="cl-h"><input type="checkbox" class="clG" data-g="${k}"${wa ? '' : ' checked'}><b>${title(k)}</b> <span class="muted sm">(${grp[k].length})</span>${wa ? ' <span class="tag good">لن يُحذف إلا ما تحدده</span>' : ''}</label><div data-gl="${k}">${grp[k].map((l) => row(l, !wa)).join('')}</div></div>`; };
+  dialog(`${dHead('تنظيف بيانات التجارب', 'حدّد ما تريد حذفه نهائياً. ليدات واتساب غير محددة افتراضياً.')}<div class="db cl">
+${keys.length ? keys.map(sec).join('') : '<p class="muted">لا يوجد عملاء.</p>'}
+<div class="cl-g"><b>أخرى</b>
+<label class="cl-r"><input type="checkbox" id="clT"${d.loose_tasks ? ' checked' : ''}>مهام غير مرتبطة بعميل <span class="muted sm">(${d.loose_tasks})</span></label>
+<label class="cl-r"><input type="checkbox" id="clN" checked>كل التنبيهات القديمة <span class="muted sm">(${d.notifs})</span></label>
+<label class="cl-r"><input type="checkbox" id="clR"${d.reports ? ' checked' : ''}>التقارير المحفوظة <span class="muted sm">(${d.reports})</span></label></div>
+</div><div class="df"><button class="btn danger" id="clGo">${ico('trash', 's')}حذف المحدد</button><button type="button" class="btn" data-close>إلغاء</button></div>`, true);
+  bindClose();
+  document.querySelectorAll('.clG').forEach((g) => g.onchange = () => document.querySelectorAll(`[data-gl="${g.dataset.g}"] .clL`).forEach((c) => c.checked = g.checked));
+  $('clGo').onclick = async (e) => {
+    const ids = [...document.querySelectorAll('.clL:checked')].map((c) => +c.value);
+    const b = e.currentTarget;
+    if (!b.dataset.c) { b.dataset.c = 1; b.textContent = `حذف ${ids.length} عميل نهائياً؟ اضغط مرة أخرى`; return; }
+    const r = await tryApi(() => api('/api/cleanup', { method: 'POST', body: { lead_ids: ids, loose_tasks: $('clT').checked, notifs: $('clN').checked, reports: $('clR').checked } }));
+    if (r) { closeDialog(); toast(`تم حذف ${r.leads} عميل، ${r.tasks} مهمة، ${r.notifs} تنبيه، ${r.reports} تقرير`); setTimeout(() => location.reload(), 900); }
+  };
 }

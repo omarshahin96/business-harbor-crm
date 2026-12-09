@@ -418,6 +418,31 @@ app.put('/api/me/prefs', wrap(async (req, res) => {
 // ---------- API keys & webhooks (admin) ----------
 app.get('/api/demo', admin, wrap(async (req, res) => res.json({ on: await demo.hasDemo() })));
 app.post('/api/demo', admin, wrap(async (req, res) => { const n = await demo.seedDemo(); emit('settings', {}, () => true); res.json({ added: n }); }));
+// cleanup: the manager sees every lead and leftover with what came from where, then picks what to delete
+app.get('/api/cleanup', admin, wrap(async (req, res) => {
+  const leads = await all(`SELECT l.id, l.name, l.phone, l.src, l.wa_user, l.agent_id, l.stage, l.created_at,
+    (SELECT count(*) FROM tasks t WHERE t.lead_id=l.id)::int AS tasks, (SELECT count(*) FROM messages m WHERE m.lead_id=l.id AND m.dir IN ('in','out'))::int AS msgs
+    FROM leads l ORDER BY l.created_at DESC`);
+  const n = async (sql) => (await one(sql)).n;
+  res.json({ leads,
+    loose_tasks: await n('SELECT count(*)::int n FROM tasks WHERE lead_id IS NULL'),
+    notifs: await n('SELECT count(*)::int n FROM notifs'),
+    reports: await n('SELECT count(*)::int n FROM saved_reports') });
+}));
+app.post('/api/cleanup', admin, wrap(async (req, res) => {
+  const ids = (Array.isArray(req.body.lead_ids) ? req.body.lead_ids : []).map(Number).filter(Number.isInteger);
+  const out = { leads: 0, tasks: 0, notifs: 0, reports: 0 };
+  if (ids.length) {
+    await q('UPDATE wa_chats SET lead_id=NULL WHERE lead_id = ANY($1::int[])', [ids]);
+    out.leads = (await q('DELETE FROM leads WHERE id = ANY($1::int[])', [ids])).rowCount;
+  }
+  if (req.body.loose_tasks) out.tasks = (await q('DELETE FROM tasks WHERE lead_id IS NULL')).rowCount;
+  if (req.body.notifs) out.notifs = (await q('DELETE FROM notifs')).rowCount;
+  if (req.body.reports) out.reports = (await q('DELETE FROM saved_reports')).rowCount;
+  console.log('cleanup by', req.user.id, JSON.stringify(out));
+  emit('settings', {}, () => true);
+  res.json(out);
+}));
 app.delete('/api/demo', admin, wrap(async (req, res) => { const n = await demo.clearDemo(); emit('settings', {}, () => true); res.json({ removed: n }); }));
 app.get('/api/keys', admin, wrap(async (req, res) => res.json(await all('SELECT id,name,prefix,created_at,last_used_at,revoked FROM api_keys ORDER BY id DESC'))));
 app.post('/api/keys', admin, wrap(async (req, res) => {

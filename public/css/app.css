@@ -734,3 +734,6 @@ ol.steps .i{vertical-align:-3px;color:var(--pri)}
 }
 .msg a.mlink{color:var(--pri);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;word-break:break-all}
 .msg.out a.mlink{color:#1f5f3f}
+
+.cl{max-height:62vh;overflow:auto}.cl-g{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.cl-h,.cl-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0}.cl-r{padding-inline-start:22px;font-size:13px}.cl-h{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:4px}
