@@ -16,7 +16,7 @@ const app = express();
 const SECRET = process.env.SESSION_SECRET || 'dev-secret-change-me';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb', verify: (req, res, buf) => { if (req.url.startsWith('/webhooks/')) req.rawBody = buf; } }));
+app.use(express.json({ limit: '25mb', verify: (req, res, buf) => { if (req.url.startsWith('/webhooks/')) req.rawBody = buf; } }));
 app.use('/api/v1', apiV1);
 
 // ---------- auth ----------
@@ -450,6 +450,27 @@ app.patch('/api/users/:id', wrap(async (req, res) => {
   emit('settings', {}, () => true);
   res.json({ ok: true });
 }));
+
+// ---------- saved reports (managers): a frozen copy of the report at the moment it was saved ----------
+const adminOnly = (req) => { if (req.user.role !== 'admin') throw Object.assign(new Error('للمدير فقط'), { status: 403 }); };
+app.get('/api/reports', wrap(async (req, res) => { adminOnly(req); res.json(await all('SELECT id,name,note,meta,created_by,created_at FROM saved_reports ORDER BY id DESC LIMIT 500')); }));
+app.get('/api/reports/:id', wrap(async (req, res) => {
+  adminOnly(req);
+  const r = await one('SELECT * FROM saved_reports WHERE id=$1', [req.params.id]);
+  if (!r) return res.status(404).json({ error: 'التقرير غير موجود' });
+  res.json(r);
+}));
+app.post('/api/reports', wrap(async (req, res) => {
+  adminOnly(req);
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 120);
+  if (!name) return res.status(400).json({ error: 'اكتب اسم التقرير' });
+  const data = { leads: Array.isArray(b.data?.leads) ? b.data.leads : [], tasks: Array.isArray(b.data?.tasks) ? b.data.tasks : [] };
+  const r = await one('INSERT INTO saved_reports(name,note,meta,data,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id,name,created_at',
+    [name, String(b.note || '').slice(0, 500), JSON.stringify(b.meta || {}), JSON.stringify(data), req.user.id]);
+  res.json(r);
+}));
+app.delete('/api/reports/:id', wrap(async (req, res) => { adminOnly(req); await q('DELETE FROM saved_reports WHERE id=$1', [req.params.id]); res.json({ ok: true }); }));
 
 // ---------- WhatsApp ----------
 app.get('/api/wa', wrap(async (req, res) => {

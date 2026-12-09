@@ -158,15 +158,40 @@ B.dash = (v) => {
 };
 
 // ---------- reports (admin) ----------
-const RP = LS.get('rp', { range: 30, bd: 'agent' });
+const RP = Object.assign({ range: 30, bd: 'agent', filter: { logic: 'and', conds: [] }, from: '', to: '' }, LS.get('rp', {}));
+RP.tab = 'live'; RP.open = null;
+let SAVED = null; const SNAP = {}; // saved reports list, and loaded snapshots
+const rpSave = () => LS.set('rp', { range: RP.range, bd: RP.bd, filter: RP.filter, from: RP.from, to: RP.to });
+const rpConds = () => (RP.filter?.conds || []).filter(condOk);
+function rpPeriod() {
+  if (RP.range === 'c') { const f = RP.from ? T(RP.from + 'T00:00:00') : 0, t = RP.to ? T(RP.to + 'T23:59:59') : Infinity; return [f, t]; }
+  return [RP.range ? dayS(Date.now()) - (RP.range - 1) * D : 0, Infinity];
+}
+const rpPeriodLabel = () => RP.range === 'c' ? `${RP.from || '…'} → ${RP.to || '…'}` : RP.range ? `آخر ${RP.range} يوم` : 'كامل الفترة';
+function rpLeads(flt = RP.filter) { const [f, t] = rpPeriod(); return applyFilter(LEADS.filter((l) => T(l.created_at) >= f && T(l.created_at) <= t), flt); }
+async function loadSaved() { SAVED = await api('/api/reports').catch(() => []); if (view === 'reports') render(); }
+
 V.reports = () => {
-  const since = RP.range ? dayS(Date.now()) - (RP.range - 1) * D : 0;
-  const L = LEADS.filter((l) => T(l.created_at) >= since);
+  if (RP.tab === 'saved') return savedListHTML();
+  if (RP.open) { const sn = SNAP[RP.open]; if (!sn) { api('/api/reports/' + RP.open).then((r) => { SNAP[r.id] = r; render(); }).catch((e) => { toast(e.message, 'bad'); RP.open = null; render(); }); return '<div class="page"><p class="empty">جارٍ تحميل التقرير…</p></div>'; }
+    return reportHTML(sn.data.leads, sn.data.tasks, sn); }
+  return reportHTML(rpLeads(), TASKS, null);
+};
+function savedListHTML() {
+  if (!SAVED) { loadSaved(); }
+  const rows = SAVED || [];
+  return `<div class="page"><div class="ph"><div><h2>التقارير</h2><p>تقارير محفوظة كما كانت لحظة حفظها</p></div><div class="act">${rpTabs()}</div></div>
+<div class="tw"><table><thead><tr><th>التقرير</th><th>الفترة</th><th>التصفية</th><th class="n">عملاء</th><th>حُفظ بواسطة</th><th>تاريخ الحفظ</th><th></th></tr></thead><tbody>
+${rows.map((r) => `<tr><td><a data-ro="${r.id}"><b dir="auto">${esc(r.name)}</b></a>${r.note ? `<div class="sm faint" dir="auto">${esc(r.note)}</div>` : ''}</td><td class="sm">${esc(r.meta?.period || '')}</td><td class="sm">${(r.meta?.conds || []).map((c) => `<span class="tag">${esc(c)}</span>`).join(' ') || '<span class="faint">بدون</span>'}</td><td class="n">${r.meta?.n ?? ''}</td><td>${esc(uName(r.created_by))}</td><td class="sm">${dt(r.created_at)}</td><td style="text-align:end;white-space:nowrap"><button class="btn sm" data-ro="${r.id}">فتح</button> <button class="btn sm ghost" data-rdel="${r.id}" title="حذف">${ico('trash', 's')}</button></td></tr>`).join('')
+  || `<tr><td colspan="7" class="empty">${SAVED ? 'لا توجد تقارير محفوظة بعد. اضبط التقرير ثم اضغط «حفظ التقرير».' : 'جارٍ التحميل…'}</td></tr>`}</tbody></table></div></div>`;
+}
+const rpTabs = () => `<div class="seg"><button data-rtab="live" aria-pressed="${RP.tab === 'live' && !RP.open}">التقرير المباشر</button><button data-rtab="saved" aria-pressed="${RP.tab === 'saved' || !!RP.open}">المحفوظة${SAVED?.length ? ` <span class="k">${SAVED.length}</span>` : ''}</button></div>`;
+function reportHTML(L, TK, snap) {
   const fn = funnel(L), validN = fn[1][1];
   const fr = L.filter((l) => l.first_response_min != null).map((l) => l.first_response_min), med = median(fr);
   const won = L.filter((l) => kind(l.stage) === 'won'), wonV = won.reduce((a, l) => a + l.value, 0);
   const lost = L.filter((l) => kind(l.stage) === 'lost'), junk = L.filter((l) => kind(l.stage) === 'junk');
-  const K = [kpi('users', 'العملاء', L.length, RP.range ? `آخر ${RP.range} يوم` : 'كامل الفترة'), kpi('check', 'عملاء صالحون', validN, pct(validN, L.length) + '% من العملاء'), kpi('phone', 'تم التواصل', fn[2][1], pct(fn[2][1], validN) + '% من الصالحة'),
+  const K = [kpi('users', 'العملاء', L.length, snap ? snap.meta.period : rpPeriodLabel()), kpi('check', 'عملاء صالحون', validN, pct(validN, L.length) + '% من العملاء'), kpi('phone', 'تم التواصل', fn[2][1], pct(fn[2][1], validN) + '% من الصالحة'),
     kpi('target', 'تعاقدات', won.length, pct(won.length, validN) + '% من الصالحة'), kpi('money', 'قيمة العقود', money(wonV), won.length ? 'متوسط ' + money(Math.round(wonV / won.length)) : '—'),
     kpi('bolt', 'وسيط الرد الأول', fmtMin(med), fr.length ? `${pct(fr.filter((x) => x <= S.sla).length, fr.length)}% خلال ${S.sla} د` : 'لا توجد ردود بعد'), kpi('x', 'خسارة / غير صالح', lost.length + junk.length, `${lost.length} خسارة · ${junk.length} غير صالح`)].join('');
   const speed = [[LANG === 'en' ? 'Under 5 min' : 'أقل من 5 د', fr.filter((x) => x < 5).length, '#16824b'], [LANG === 'en' ? '5–15 min' : 'من 5 إلى 15 د', fr.filter((x) => x >= 5 && x < 15).length, '#0b7285'], [LANG === 'en' ? '15–60 min' : 'من 15 إلى 60 د', fr.filter((x) => x >= 15 && x < 60).length, '#b7791f'], ['أكثر من ساعة', fr.filter((x) => x >= 60).length, '#c63535']];
@@ -181,10 +206,21 @@ V.reports = () => {
   const st = agents().filter((a) => a.in_pool || L.some((l) => l.agent_id === a.id)).map((a) => {
     const M = L.filter((l) => l.agent_id === a.id), f2 = M.filter((l) => l.first_response_min != null).map((l) => l.first_response_min);
     return { a, n: M.length, med: median(f2), inS: f2.length ? pct(f2.filter((x) => x <= S.sla).length, f2.length) + '%' : '—', att: M.length ? (M.reduce((s, l) => s + (l.attempts || 0), 0) / M.length).toFixed(1) : '—',
-      untouched: M.filter((l) => l.stage === 'new').length, tOver: TASKS.filter((t) => !t.done && t.assignee === a.id && tState(false, t.due_at) === 'over').length, late: M.filter(isLate).length, esc: M.filter((l) => l.escalated && !isClosed(l)).length, won: M.filter((l) => kind(l.stage) === 'won').length };
+      untouched: M.filter((l) => l.stage === 'new').length, tOver: TK.filter((t) => !t.done && t.assignee === a.id && tState(false, t.due_at) === 'over').length, late: M.filter(isLate).length, esc: M.filter((l) => l.escalated && !isClosed(l)).length, won: M.filter((l) => kind(l.stage) === 'won').length };
   });
   const red = (v, bad) => `<td class="n" style="${bad ? 'color:var(--bad);font-weight:700' : ''}">${v}</td>`;
-  return `<div class="page"><div class="ph"><div><h2>التقارير</h2><p>القمع، والسرعة، وأسباب الخسارة، وأداء كل بُعد</p></div><div class="act"><div class="seg">${[[7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم'], [0, 'الكل']].map(([v, n]) => `<button data-rg="${v}" aria-pressed="${RP.range === v}">${n}</button>`).join('')}</div><button class="btn" id="rpCsv">${ico('dl', 's')}تصدير</button></div></div>
+  const conds = snap ? (snap.meta.conds || []) : rpConds().map(condLabel);
+  const head = snap
+    ? `<div class="ph"><div><h2 dir="auto">${esc(snap.name)}</h2><p>تقرير محفوظ · ${esc(snap.meta.period)} · حُفظ ${dt(snap.created_at)} بواسطة ${esc(uName(snap.created_by))}${snap.note ? ' · ' + esc(snap.note) : ''}</p></div><div class="act">${rpTabs()}<button class="btn" id="rpBack">${ico('right', 's')}كل التقارير المحفوظة</button><button class="btn" id="rpLeadsCsv">${ico('dl', 's')}العملاء CSV</button><button class="btn" id="rpCsv">${ico('dl', 's')}الجدول CSV</button></div></div>
+${conds.length ? `<div class="tb2" style="margin:-6px 0 12px">${conds.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}${conds.length > 1 ? `<span class="tag o">${snap.meta.logic === 'or' ? 'أي شرط' : 'كل الشروط'}</span>` : ''}</div>` : ''}`
+    : `<div class="ph"><div><h2>التقارير</h2><p>القمع، والسرعة، وأسباب الخسارة، وأداء كل بُعد</p></div><div class="act">${rpTabs()}</div></div>
+<div class="tb rptb"><div class="seg">${[[7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم'], [0, 'الكل'], ['c', 'فترة مخصصة']].map(([v, n]) => `<button data-rg="${v}" aria-pressed="${RP.range === v}">${n}</button>`).join('')}</div>
+${RP.range === 'c' ? `<label class="sm">من <input type="date" id="rpFrom" value="${esc(RP.from)}"></label><label class="sm">إلى <input type="date" id="rpTo" value="${esc(RP.to)}"></label>` : ''}
+<button class="btn${conds.length ? ' on' : ''}" id="rpF">${ico('filter', 's')}تصفية متقدمة${conds.length ? ` <span class="k">${conds.length}</span>` : ''}</button>
+${allViews().length ? `<select id="rpView" aria-label="من عرض محفوظ"><option value="">من عرض محفوظ…</option>${allViews().map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('')}</select>` : ''}
+<span class="end"><button class="btn" id="rpCsv">${ico('dl', 's')}تصدير</button><button class="btn pri" id="rpSaveB">${ico('save', 's')}حفظ التقرير</button></span></div>
+${conds.length ? `<div class="tb2" style="margin:0 0 12px">${conds.map((c, i) => `<span class="chip">${esc(c)}<button data-rpc="${i}" aria-label="إزالة الشرط">${ico('x', 's')}</button></span>`).join('')}${conds.length > 1 ? `<span class="tag o">${RP.filter.logic === 'or' ? 'أي شرط' : 'كل الشروط'}</span>` : ''}<button class="btn xs ghost" id="rpClr">مسح التصفية</button></div>` : ''}`;
+  return `<div class="page">${head}
 <div class="kpis">${K}</div>
 <div class="gd"><div class="card"><div class="hd"><h3>القمع مرحلةً بمرحلة</h3><p>العدد · من السابقة · من الإجمالي</p></div><div class="bd"><div class="fun">${fn.map(([n, v], i) => `<div class="r"><span>${esc(n)}</span><div class="bar"><div style="width:${Math.max(4, (v / Math.max(1, fn[0][1])) * 100)}%">${v}</div></div><span class="p">${i ? pct(v, fn[i - 1][1]) + '% · ' : ''}${pct(v, fn[0][1])}%</span></div>`).join('')}</div></div></div>
 <div class="card"><div class="hd"><h3>سرعة الرد الأول</h3><p>المهلة ${S.sla} دقيقة</p></div><div class="bd">${hbars(speed)}</div></div></div>
@@ -198,7 +234,38 @@ ${st.map((s) => `<tr><td><span style="display:inline-flex;gap:8px;align-items:ce
 <details style="margin-top:10px"><summary class="sm muted">طريقة الحساب</summary><ul class="steps"><li><b>عميل صالح:</b> جميع العملاء باستثناء غير الصالحين.</li><li><b>التواصل:</b> عملاء تم الرد عليهم أو سُجّلت لهم محاولة ÷ الصالحة.</li><li><b>المراحل:</b> وصل إلى المرحلة في أي وقت، حتى لو أُغلق كخسارة لاحقاً.</li><li><b>التحويل:</b> تعاقدات ÷ عملاء صالحون.</li><li><b>وقت الرد الأول:</b> الدقائق بين دخول العميل وأول رد أو مكالمة.</li></ul></details></div></div></div>`;
 };
 B.reports = (v) => {
-  v.querySelectorAll('[data-rg]').forEach((b) => (b.onclick = () => { RP.range = +b.dataset.rg; LS.set('rp', RP); render(); }));
-  v.querySelectorAll('[data-bd]').forEach((b) => (b.onclick = () => { RP.bd = b.dataset.bd; LS.set('rp', RP); render(); }));
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+  if (!SAVED) loadSaved();
+  v.querySelectorAll('[data-rtab]').forEach((b) => (b.onclick = () => { RP.tab = b.dataset.rtab; RP.open = null; render(); }));
+  v.querySelectorAll('[data-ro]').forEach((b) => (b.onclick = () => { RP.open = +b.dataset.ro; RP.tab = 'live'; render(); }));
+  v.querySelectorAll('[data-rdel]').forEach((b) => (b.onclick = async () => { if (!b.dataset.c) { b.dataset.c = 1; b.style.color = 'var(--bad)'; toast('اضغط مرة أخرى لحذف التقرير'); return; } if (await tryApi(() => api('/api/reports/' + b.dataset.rdel, { method: 'DELETE' }), 'تم حذف التقرير')) { SAVED = SAVED.filter((r) => r.id !== +b.dataset.rdel); render(); } }));
+  on('rpBack', () => { RP.open = null; RP.tab = 'saved'; render(); });
+  v.querySelectorAll('[data-rg]').forEach((b) => (b.onclick = () => { RP.range = b.dataset.rg === 'c' ? 'c' : +b.dataset.rg; rpSave(); render(); }));
+  const fr = $('rpFrom'), to = $('rpTo');
+  if (fr) fr.onchange = () => { RP.from = fr.value; rpSave(); render(); };
+  if (to) to.onchange = () => { RP.to = to.value; rpSave(); render(); };
+  on('rpF', () => openFilter({ get: () => RP.filter || { logic: 'and', conds: [] }, set: (f) => { RP.filter = f; rpSave(); }, count: (f) => rpLeads(f).length }));
+  on('rpClr', () => { RP.filter = { logic: 'and', conds: [] }; rpSave(); render(); });
+  v.querySelectorAll('[data-rpc]').forEach((b) => (b.onclick = () => { RP.filter = { ...RP.filter, conds: rpConds() }; RP.filter.conds.splice(+b.dataset.rpc, 1); rpSave(); render(); }));
+  const vw = $('rpView'); if (vw) vw.onchange = () => { const x = allViews().find((y) => y.id === vw.value); if (x) { RP.filter = structuredClone(x.filter || { logic: 'and', conds: [] }); rpSave(); toast('طُبّقت تصفية «' + x.name + '»'); render(); } };
+  on('rpSaveB', saveReportDialog);
+  on('rpLeadsCsv', () => { const sn = SNAP[RP.open]; if (!sn) return; const rows = [['الاسم', 'الرقم', 'المرحلة', 'المندوب', 'المصدر', 'الحملة', 'القيمة', 'دخل في']].concat(sn.data.leads.map((l) => [l.name, l.phone ? '+' + l.phone : '', stName(l.stage), uName(l.agent_id), SRC[l.src] || l.src, l.campaign || '', l.value || 0, new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' ')])); download(`${sn.name}-leads.csv`, csv(rows)); });
+  v.querySelectorAll('[data-bd]').forEach((b) => (b.onclick = () => { RP.bd = b.dataset.bd; rpSave(); render(); }));
   const c = $('rpCsv'); if (c) c.onclick = () => { const rows = [...$('rpT').querySelectorAll('tr')].map((r) => [...r.children].map((x) => x.textContent.trim())); download(`report-${RP.bd}-${new Date().toISOString().slice(0, 10)}.csv`, csv(rows)); };
 };
+// freeze the report as it is now: the leads that match, their open tasks, and how they were picked
+function saveReportDialog() {
+  const L = rpLeads(), conds = rpConds();
+  const def = `تقرير ${new Date().toLocaleDateString(LOC, { day: 'numeric', month: 'short', year: 'numeric' })}${conds.length ? ' · ' + condLabel(conds[0]) : ''}`;
+  dialog(`${dHead('حفظ التقرير', `${L.length} عميل · ${esc(rpPeriodLabel())}${conds.length ? ' · ' + conds.length + ' شرط تصفية' : ''}`)}<form id="rsF" class="db"><label class="fld"><span>اسم التقرير</span><input id="rsN" value="${esc(def)}" required maxlength="120" dir="auto"></label><label class="fld"><span>ملاحظة (اختياري)</span><textarea id="rsNote" rows="2" maxlength="500" dir="auto"></textarea></label><p class="sm muted">يُحفظ التقرير بأرقامه الحالية ولا يتغير لاحقاً، حتى لو تغيّرت بيانات العملاء.</p><div class="row" style="justify-content:flex-end;margin-top:10px"><button type="button" class="btn" id="rsX">إلغاء</button><button class="btn pri">حفظ</button></div></form>`);
+  $('rsX').onclick = closeDialog;
+  $('rsF').onsubmit = async (e) => {
+    e.preventDefault();
+    const ids = new Set(L.map((l) => l.agent_id));
+    const leads = L.map(({ answers, notes, last_msg_text, ...l }) => l);
+    const tasks = TASKS.filter((t) => !t.done && ids.has(t.assignee)).map((t) => ({ assignee: t.assignee, due_at: t.due_at, done: false }));
+    const body = { name: $('rsN').value.trim(), note: $('rsNote').value.trim(), meta: { period: rpPeriodLabel(), conds: conds.map(condLabel), logic: RP.filter.logic, filter: RP.filter, range: RP.range, from: RP.from, to: RP.to, n: L.length }, data: { leads, tasks } };
+    const r = await tryApi(() => api('/api/reports', { method: 'POST', body }), 'تم حفظ التقرير');
+    if (r) { closeDialog(); SAVED = null; loadSaved(); }
+  };
+}

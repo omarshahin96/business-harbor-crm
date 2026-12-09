@@ -1315,4 +1315,10 @@ const I18N_EXTRA = {
   'كتب العميل رقماً في المحادثة:': 'The client typed a number in the chat:', 'هل هو رقمه؟': 'Is it their number?', 'نعم، اعتمده كرقم العميل': 'Yes, save as their number', 'ليس رقمه': 'Not their number',
   'تم حفظ الرقم': 'Number saved', 'الرقم موجود عند عميل آخر، فدُمجت المحادثة في بطاقته': 'This number belongs to another lead; the chat was merged into it', 'لهذا العميل رقم بالفعل': 'This lead already has a number',
   'فصل الرقم من صلاحية المدير': 'Only a manager can disconnect the number', 'فصل الرقم من صلاحية المدير فقط': 'Only a manager can disconnect a number',
+  'التقرير المباشر': 'Live report', 'المحفوظة': 'Saved', 'تقارير محفوظة كما كانت لحظة حفظها': 'Reports frozen at the moment they were saved', 'التقرير': 'Report', 'الفترة': 'Period', 'التصفية': 'Filters',
+  'حُفظ بواسطة': 'Saved by', 'تاريخ الحفظ': 'Saved on', 'فتح': 'Open', 'بدون': 'None', 'فترة مخصصة': 'Custom range', 'من عرض محفوظ…': 'From a saved view…', 'من عرض محفوظ': 'From a saved view',
+  'حفظ التقرير': 'Save report', 'مسح التصفية': 'Clear filters', 'اسم التقرير': 'Report name', 'ملاحظة (اختياري)': 'Note (optional)', 'تم حفظ التقرير': 'Report saved', 'تم حذف التقرير': 'Report deleted',
+  'اضغط مرة أخرى لحذف التقرير': 'Click again to delete the report', 'كل التقارير المحفوظة': 'All saved reports', 'العملاء CSV': 'Leads CSV', 'الجدول CSV': 'Table CSV', 'جارٍ تحميل التقرير…': 'Loading report…',
+  'يُحفظ التقرير بأرقامه الحالية ولا يتغير لاحقاً، حتى لو تغيّرت بيانات العملاء.': 'The report is saved with its current numbers and does not change later, even if lead data changes.',
+  'لا توجد تقارير محفوظة بعد. اضبط التقرير ثم اضغط «حفظ التقرير».': 'No saved reports yet. Set up the report, then click “Save report”.', 'تقرير محفوظ': 'Saved report', 'كامل الفترة': 'All time', 'اكتب اسم التقرير': 'Enter a report name', 'للمدير فقط': 'Managers only',
 };

@@ -62,6 +62,9 @@ export async function migrate() {
     by_user int, wa_id text, wa_user int, created_at timestamptz DEFAULT now());
   CREATE UNIQUE INDEX IF NOT EXISTS messages_wa ON messages(wa_user, wa_id) WHERE wa_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS messages_lead ON messages(lead_id, created_at);
+  CREATE TABLE IF NOT EXISTS saved_reports(
+    id serial PRIMARY KEY, name text NOT NULL, note text, meta jsonb NOT NULL DEFAULT '{}', data jsonb NOT NULL DEFAULT '{}',
+    created_by int, created_at timestamptz DEFAULT now());
   CREATE TABLE IF NOT EXISTS tasks(
     id serial PRIMARY KEY, lead_id int REFERENCES leads(id) ON DELETE CASCADE, text text NOT NULL, due_at timestamptz NOT NULL,
     assignee int REFERENCES users(id) ON DELETE SET NULL, done boolean NOT NULL DEFAULT false, auto boolean NOT NULL DEFAULT false,

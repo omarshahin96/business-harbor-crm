@@ -250,7 +250,8 @@ function exportCsv(L) {
 }
 
 // ---------- advanced filter panel ----------
-function openFilter() { FD = structuredClone(LV.filter); if (!FD.conds.length) FD.conds.push({ k: 'stage', op: 'in', v: [] }); drawFilter(); $('fpanel').classList.add('open'); $('scrim').classList.add('open'); }
+let FTGT = null; // who the filter panel is editing: null = the leads page, or { get, set, count }
+function openFilter(tgt = null) { FTGT = tgt && tgt.get ? tgt : null; FD = structuredClone(FTGT ? FTGT.get() : LV.filter); if (!FD.conds.length) FD.conds.push({ k: 'stage', op: 'in', v: [] }); drawFilter(); $('fpanel').classList.add('open'); $('scrim').classList.add('open'); }
 function closeFilter() { FD = null; $('fpanel').classList.remove('open'); if (!$('lp').classList.contains('open')) $('scrim').classList.remove('open'); }
 function fieldSelect(c, i) {
   const F = FIELDS().filter((f) => !['last_in_at'].includes(f.k));
@@ -269,17 +270,17 @@ function valInput(c, i, f) {
   return `<input data-fvt="${i}" value="${esc(c.v ?? '')}" placeholder="القيمة" dir="auto">`;
 }
 function drawFilter() {
-  const n = applyFilter(searchLeads(LEADS, LV.q), FD).length;
+  const n = FTGT ? FTGT.count(FD) : applyFilter(searchLeads(LEADS, LV.q), FD).length;
   $('fpanel').innerHTML = `<div class="hd"><div><h3>تصفية متقدمة</h3><p class="sm muted">على أي حقل في العميل، بما في ذلك الحقول المخصصة وإجابات النموذج</p></div><button class="x" id="fpX" style="margin-inline-start:auto" aria-label="إغلاق">×</button></div>
 <div class="bd"><div class="row" style="margin-bottom:12px"><span class="sm b">اعرض العملاء الذين لديهم</span><div class="seg"><button data-lg="and" aria-pressed="${FD.logic !== 'or'}">كل الشروط</button><button data-lg="or" aria-pressed="${FD.logic === 'or'}">أي شرط</button></div></div>
 ${FD.conds.map((c, i) => { const f = FIELD(c.k) || FIELDS()[0]; return `<div class="cond">${fieldSelect(c, i)}<select data-fo="${i}" aria-label="الشرط">${opt(OPS[f.t], c.op)}</select>${valInput(c, i, f)}<button class="x" data-frm="${i}" aria-label="إزالة">×</button></div>`; }).join('')}
 <button class="btn sm" id="fpAdd">${ico('plus', 's')}إضافة شرط</button></div>
-<div class="ft"><button class="btn pri" id="fpOk">عرض ${n} عميل محتمل</button><button class="btn" id="fpClr">مسح الكل</button><span class="grow"></span><button class="btn ghost" id="fpSave">${ico('save', 's')}حفظ كعرض</button></div>`;
+<div class="ft"><button class="btn pri" id="fpOk">عرض ${n} عميل محتمل</button><button class="btn" id="fpClr">مسح الكل</button><span class="grow"></span>${FTGT ? '' : `<button class="btn ghost" id="fpSave">${ico('save', 's')}حفظ كعرض</button>`}</div>`;
   const p = $('fpanel'), on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   on('fpX', closeFilter);
   on('fpAdd', () => { FD.conds.push({ k: 'campaign', op: 'in', v: [] }); drawFilter(); });
   on('fpClr', () => { FD.conds = []; drawFilter(); });
-  on('fpOk', () => { LV.filter = { logic: FD.logic, conds: FD.conds.filter(condOk) }; LV.page = 0; saveLV(); closeFilter(); render(); });
+  on('fpOk', () => { const f = { logic: FD.logic, conds: FD.conds.filter(condOk) }; if (FTGT) { FTGT.set(f); closeFilter(); render(); return; } LV.filter = f; LV.page = 0; saveLV(); closeFilter(); render(); });
   on('fpSave', () => { LV.filter = { logic: FD.logic, conds: FD.conds.filter(condOk) }; closeFilter(); saveViewDialog(); });
   p.querySelectorAll('[data-lg]').forEach((b) => (b.onclick = () => { FD.logic = b.dataset.lg; drawFilter(); }));
   p.querySelectorAll('[data-fk]').forEach((s) => (s.onchange = () => { const f = FIELD(s.value); FD.conds[+s.dataset.fk] = { k: s.value, op: OPS[f.t][0][0], v: f.t === 'select' || f.t === 'multi' ? [] : '' }; drawFilter(); }));
