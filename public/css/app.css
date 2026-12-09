@@ -719,4 +719,16 @@ ol.steps .i{vertical-align:-3px;color:var(--pri)}
   .fpanel{width:100vw;padding-top:env(safe-area-inset-top)}
   table{font-size:13px}
   .tblw,.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  /* notifications and search results: full width under the top bar */
+  .bellp{position:fixed;top:calc(60px + env(safe-area-inset-top));inset-inline:8px;width:auto;max-height:70vh}
+  .gres{position:fixed;top:calc(60px + env(safe-area-inset-top));inset-inline:8px;max-height:65vh}
+  /* advanced filter: each condition stacked */
+  .cond{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 30px}
+  .cond>:nth-child(3){grid-column:1 / 3;grid-row:2}
+  /* settings tabs: one row that scrolls */
+  .snav{flex-wrap:nowrap;scrollbar-width:none;margin:0 -10px;padding:0 10px 4px}
+  .snav::-webkit-scrollbar{display:none}
+  .snav button{flex:none;white-space:nowrap}
+  /* long links and codes wrap instead of spilling out */
+  code,.kbox,.warnbar ol{overflow-wrap:anywhere;word-break:break-word}
 }
