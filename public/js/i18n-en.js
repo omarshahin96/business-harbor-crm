@@ -1312,4 +1312,6 @@ const I18N_EXTRA = {
   'تم إرسال الملفات': 'Files sent', 'تم الإرسال': 'Sent', 'تعذّر الإرسال': 'Could not send', 'المتصفح لا يدعم التسجيل الصوتي': 'This browser cannot record audio',
   'اسمح للمتصفح باستخدام الميكروفون': 'Allow the browser to use the microphone', 'جارٍ إرسال الرسالة الصوتية…': 'Sending voice note…', 'تم إرسال الرسالة الصوتية': 'Voice note sent',
   'جارٍ إرسال الملف…': 'Sending file…', 'رسالة صوتية': 'Voice note', 'فيديو': 'Video',
+  'كتب العميل رقماً في المحادثة:': 'The client typed a number in the chat:', 'هل هو رقمه؟': 'Is it their number?', 'نعم، اعتمده كرقم العميل': 'Yes, save as their number', 'ليس رقمه': 'Not their number',
+  'تم حفظ الرقم': 'Number saved', 'الرقم موجود عند عميل آخر، فدُمجت المحادثة في بطاقته': 'This number belongs to another lead; the chat was merged into it', 'لهذا العميل رقم بالفعل': 'This lead already has a number',
 };

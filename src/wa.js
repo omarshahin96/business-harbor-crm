@@ -166,7 +166,12 @@ async function handleMessage(uid, sock, m, type = 'notify') {
       wa_jid=$4,wa_user=$5 WHERE id=$1`, [lead.id, ts, body.slice(0, 300), jid, uid]);
     if (jid.endsWith('@lid') && !phone && !lead.phone) {
       const typed = phoneFromMsg(m);
-      if (typed) { await attachPhone(jid, typed); console.log('wa phone from message', lead.id); lead = (await one('SELECT * FROM leads WHERE wa_jid=$1 ORDER BY created_at DESC LIMIT 1', [jid])) || lead; }
+      // a number typed in the chat may be someone else's: suggest it, a person confirms
+      if (typed && typed !== lead.pn_suggest) {
+        await q('UPDATE leads SET pn_suggest=$2 WHERE id=$1', [lead.id, typed]);
+        await log(lead.id, `كتب العميل رقماً في المحادثة: +${typed} (بانتظار التأكيد)`);
+        console.log('wa phone suggested', lead.id);
+      }
     }
     const cur = await one('SELECT id, name, agent_id FROM leads WHERE id=$1', [lead.id]);
     // live alert (sound + toast): to the owner, or to admins when nobody owns it yet
@@ -499,6 +504,7 @@ export async function start(uid) {
   sock.ws.on('CB:message', (node) => {
     try {
       const a = node?.attrs || {};
+      if (String(a.from || '').endsWith('@lid')) { const v = String(a.username ?? ''); console.log('wa uname attr len', v.length, 'shape', !v ? 'empty' : /^\d+$/.test(v) ? 'digits' : /^[a-z0-9._]+$/i.test(v) ? 'handle' : 'other'); }
       if (a.username && a.id) { UNAMES.set(a.id, a.username); if (UNAMES.size > 2000) UNAMES.delete(UNAMES.keys().next().value); }
       if (!String(a.from || '').endsWith('@lid')) return;
       const pnFields = Object.keys(a).filter((k) => String(a[k]).includes('@s.whatsapp.net'));
@@ -636,6 +642,7 @@ export function bootAll() {
 }
 
 export const isOpen = (uid) => sessions.get(uid)?.status === 'open';
+export const acceptPhone = (jid, phone) => attachPhone(jid, phone);
 export const __test = { attachPhone, enrich, phoneFromMsg, mediaOf, profileOf };
 
 // refresh a lead's photo / About / username on demand

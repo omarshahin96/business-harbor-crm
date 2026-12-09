@@ -118,6 +118,7 @@ ${isAdmin() ? `<hr><button class="mi danger" id="lpDel">${ico('trash', 's')}حذ
 <button class="x" id="lpX" aria-label="إغلاق">×</button></div></div>
 <div class="pipe">${os.map((s, j) => `<button data-go="${esc(s.id)}" class="${s.id === l.stage ? 'cur' : k === 'open' && j < ci ? 'done' : ''}" title="${esc(s.sla || s.n)}">${esc(s.n)}</button>`).join('')}<span class="sepx"></span>
 ${closedStages().map((s) => `<button data-go="${esc(s.id)}" class="end ${s.k}${s.id === l.stage ? ' cur' : ''}">${esc(s.n)}</button>`).join('')}</div></div>
+${l.pn_suggest && !l.phone ? `<div class="pnsug">${ico('phone', 's')}<span>كتب العميل رقماً في المحادثة: <bdi dir="ltr"><b>${phoneH(l.pn_suggest)}</b></bdi>. هل هو رقمه؟</span><button class="btn sm pri" id="pnYes">نعم، اعتمده كرقم العميل</button><button class="btn sm" id="pnNo">ليس رقمه</button></div>` : ''}
 ${l.escalated && !isClosed(l) ? `<div class="escbar">${ico('flag', 's')}<b>3 محاولات دون رد منذ 48 ساعة.</b> ${isAdmin() ? `حوّله إلى <select id="escA" style="height:30px">${opt(agents().filter((a) => a.id !== l.agent_id && a.in_pool).map((a) => [a.id, a.name]), '')}</select><button class="btn sm" id="escGo">تحويل (Round 2)</button>` : 'تم إرسال تنبيه إلى الإدارة.'}</div>` : ''}
 <div class="lpb"><div class="lpd">${detailsHTML(l)}</div>
 <div class="lpm"><div class="tabs" role="tablist">${[['all', 'كل النشاط'], ['wa', 'واتساب'], ['notes', `الملاحظات${notes.length ? ` <span class="tag">${notes.length}</span>` : ''}`], ['tasks', `المهام${openT.length ? ` <span class="tag ${openT.some((t) => tState(false, t.due_at) === 'over') ? 'bad' : 'pri'}">${openT.length}</span>` : ''}`], ['log', 'السجل']].map(([kk, n]) => `<button role="tab" data-lt="${kk}" aria-selected="${lpTab === kk}">${n}</button>`).join('')}</div>
@@ -280,6 +281,8 @@ function bindLead(el, l) {
   on('lpNextL', () => openLead(navList[navList.indexOf(l.id) + 1]));
   on('lpCopyLink', () => { lpMenu = false; copy(`${location.origin}/#leads?lead=${l.id}`); drawLead(); });
   on('lpWaRef', () => { lpMenu = false; waRefresh(l); });
+  on('pnYes', async () => { const r = await tryApi(() => api(`/api/leads/${l.id}/pn-suggest`, { method: 'POST', body: { accept: true } })); if (!r) return; if (r.merged) { toast('الرقم موجود عند عميل آخر، فدُمجت المحادثة في بطاقته'); openLead(r.merged); } else { toast('تم حفظ الرقم'); reloadOpen(); } });
+  on('pnNo', async () => { if (await tryApi(() => api(`/api/leads/${l.id}/pn-suggest`, { method: 'POST', body: { accept: false } }))) reloadOpen(); });
   on('escGo', () => { const a = +$('escA').value; if (!a) return; patchLead(l, { agent_id: a, tags: uniq([...(l.tags || []), 'Round 2']) }, 'تم النقل إلى ' + uName(a)); });
   el.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { lpMenu = false; moveStage(l, b.dataset.go); }));
   el.querySelectorAll('[data-lt]').forEach((b) => (b.onclick = () => { lpTab = b.dataset.lt; if (lpTab === 'notes') comp = 'nt'; else if (lpTab === 'wa') comp = 'wa'; editNote = null; drawLead(); }));

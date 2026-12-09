@@ -116,6 +116,26 @@ app.get('/api/media/:mid', wrap(async (req, res) => {
   if (req.query.dl) res.attachment(m.media);
   sendFile(res, path.join(wa.MEDIA_DIR, path.basename(m.media)), ext);
 }));
+// a number the client typed in the chat: confirm it as their number (fills it, or merges into the lead that has it), or dismiss it
+app.post('/api/leads/:id/pn-suggest', wrap(async (req, res) => {
+  const l = await getLead(req);
+  if (!l.pn_suggest) return res.json({ ok: true });
+  const pn = l.pn_suggest;
+  await q('UPDATE leads SET pn_suggest=NULL WHERE id=$1', [l.id]);
+  if (req.body.accept) {
+    if (l.phone) return res.status(400).json({ error: 'لهذا العميل رقم بالفعل' });
+    if (l.wa_jid) await wa.acceptPhone(l.wa_jid, pn);
+    else await q('UPDATE leads SET phone=$2 WHERE id=$1', [l.id, pn]);
+    const still = await one('SELECT id FROM leads WHERE id=$1', [l.id]);
+    const merged = still ? null : await one("SELECT id FROM leads WHERE phone=$1 ORDER BY id LIMIT 1", [pn]);
+    await log(still ? l.id : merged?.id || l.id, `اعتمد ${req.user.name} الرقم +${pn} كرقم للعميل`);
+    emitLead(l);
+    return res.json({ ok: true, merged: merged?.id || null });
+  }
+  await log(l.id, `تجاهل ${req.user.name} الرقم المقترح +${pn}`);
+  emitLead(l);
+  res.json({ ok: true });
+}));
 app.post('/api/leads/:id/wa-refresh', wrap(async (req, res) => {
   const l = await getLead(req);
   const ok = await wa.refreshProfile(l);

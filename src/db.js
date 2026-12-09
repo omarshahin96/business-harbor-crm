@@ -87,6 +87,7 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS lost_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_username text;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS pn_suggest text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_about text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_pic bigint;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_info_at timestamptz;
