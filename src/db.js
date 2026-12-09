@@ -67,6 +67,10 @@ export async function migrate() {
     token text PRIMARY KEY, role text NOT NULL DEFAULT 'agent', lang text NOT NULL DEFAULT 'ar', note text,
     created_by int, created_at timestamptz DEFAULT now(), expires_at timestamptz NOT NULL,
     used_by int, used_at timestamptz);
+  ALTER TABLE invites ADD COLUMN IF NOT EXISTS max_uses int NOT NULL DEFAULT 1;
+  ALTER TABLE invites ADD COLUMN IF NOT EXISTS uses int NOT NULL DEFAULT 0;
+  UPDATE invites SET uses=1 WHERE used_by IS NOT NULL AND uses=0;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS invite_token text;
   CREATE TABLE IF NOT EXISTS saved_reports(
     id serial PRIMARY KEY, name text NOT NULL, note text, meta jsonb NOT NULL DEFAULT '{}', data jsonb NOT NULL DEFAULT '{}',
     created_by int, created_at timestamptz DEFAULT now());

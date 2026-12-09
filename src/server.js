@@ -51,11 +51,12 @@ app.post('/api/login', wrap(async (req, res) => {
   res.setHeader('Set-Cookie', `sid=${makeToken(u.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${req.secure ? '; Secure' : ''}`);
   res.json({ user: pubUser(u) });
 }));
-// ---------- invite links: a manager creates a one-time link, the person signs up with it ----------
-const inviteOk = (t) => one("SELECT * FROM invites WHERE token=$1 AND used_by IS NULL AND expires_at > now()", [String(t || '')]);
+// ---------- invite links: a manager creates a link for one person or several, each signs up with it ----------
+const INV_OPEN = '(i.max_uses = 0 OR i.uses < i.max_uses) AND i.expires_at > now()';
+const inviteOk = (t) => one(`SELECT * FROM invites i WHERE token=$1 AND ${INV_OPEN}`, [String(t || '')]);
 app.get('/api/join/:token', wrap(async (req, res) => {
   const inv = await inviteOk(req.params.token);
-  if (!inv) return res.status(410).json({ error: 'رابط الدعوة غير صالح أو انتهت صلاحيته أو استُخدم من قبل. اطلب رابطاً جديداً من المدير.' });
+  if (!inv) return res.status(410).json({ error: 'رابط الدعوة غير صالح، أو انتهت صلاحيته، أو اكتمل عدد المسجّلين به. اطلب رابطاً جديداً من المدير.' });
   res.json({ role: inv.role, lang: inv.lang, note: inv.note, expires_at: inv.expires_at });
 }));
 app.post('/api/join', wrap(async (req, res) => {
@@ -64,13 +65,13 @@ app.post('/api/join', wrap(async (req, res) => {
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'اكتب الاسم والبريد الإلكتروني بشكل صحيح' });
   if (pw.length < 8) return res.status(400).json({ error: 'كلمة المرور 8 أحرف على الأقل' });
   const inv = await inviteOk(b.token);
-  if (!inv) return res.status(410).json({ error: 'رابط الدعوة غير صالح أو انتهت صلاحيته أو استُخدم من قبل. اطلب رابطاً جديداً من المدير.' });
+  if (!inv) return res.status(410).json({ error: 'رابط الدعوة غير صالح، أو انتهت صلاحيته، أو اكتمل عدد المسجّلين به. اطلب رابطاً جديداً من المدير.' });
   if (await one('SELECT 1 FROM users WHERE lower(email)=$1', [email])) return res.status(400).json({ error: 'هذا البريد الإلكتروني مسجّل بالفعل. سجّل الدخول به، أو اطلب من المدير إعادة تعيين كلمة المرور.' });
-  const u = await one('INSERT INTO users(name,email,pass,role,in_pool,lang,must_change) VALUES($1,$2,$3,$4,$5,$6,false) RETURNING *',
-    [name, email, await bcrypt.hash(pw, 10), inv.role === 'admin' ? 'admin' : 'agent', inv.role !== 'admin', b.lang || inv.lang || 'ar']);
-  // one use only: claim it atomically, undo the account if someone used the link a moment earlier
-  const claimed = await one('UPDATE invites SET used_by=$2, used_at=now() WHERE token=$1 AND used_by IS NULL RETURNING token', [inv.token, u.id]);
-  if (!claimed) { await q('DELETE FROM users WHERE id=$1', [u.id]); return res.status(410).json({ error: 'استُخدم رابط الدعوة للتو. اطلب رابطاً جديداً من المدير.' }); }
+  const u = await one('INSERT INTO users(name,email,pass,role,in_pool,lang,must_change,invite_token) VALUES($1,$2,$3,$4,$5,$6,false,$7) RETURNING *',
+    [name, email, await bcrypt.hash(pw, 10), inv.role === 'admin' ? 'admin' : 'agent', inv.role !== 'admin', b.lang || inv.lang || 'ar', inv.token]);
+  // take one use atomically; undo the account if the last place was taken a moment earlier
+  const claimed = await one(`UPDATE invites i SET uses=uses+1, used_by=$2, used_at=now() WHERE token=$1 AND ${INV_OPEN} RETURNING token`, [inv.token, u.id]);
+  if (!claimed) { await q('DELETE FROM users WHERE id=$1', [u.id]); return res.status(410).json({ error: 'اكتمل عدد المسجّلين بهذا الرابط للتو. اطلب رابطاً جديداً من المدير.' }); }
   for (const a of await all("SELECT id FROM users WHERE role='admin' AND active AND id<>$1", [u.id])) await notify(a.id, 'team', `انضم ${name} إلى الفريق (${u.role === 'admin' ? 'مدير' : 'مندوب مبيعات'}) عبر رابط دعوة`);
   emit('settings', {}, () => true);
   res.setHeader('Set-Cookie', `sid=${makeToken(u.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${req.secure ? '; Secure' : ''}`);
@@ -496,16 +497,22 @@ app.get('/api/push/key', wrap(async (req, res) => res.json({ key: await push.pub
 app.post('/api/push/sub', wrap(async (req, res) => { await push.saveSub(req.user.id, req.body.sub, req.get('user-agent')); res.json({ ok: true }); }));
 app.post('/api/push/unsub', wrap(async (req, res) => { if (req.body.endpoint) await q('DELETE FROM push_subs WHERE endpoint=$1 AND user_id=$2', [req.body.endpoint, req.user.id]); res.json({ ok: true }); }));
 app.post('/api/push/test', wrap(async (req, res) => { const n = (await all('SELECT 1 FROM push_subs WHERE user_id=$1', [req.user.id])).length; await push.pushTo(req.user.id, { title: 'مرسى الأعمال', body: 'الإشعارات تعمل على هذا الجهاز ✅', url: '/#dash', tag: 'test' }); res.json({ devices: n }); }));
-app.get('/api/invites', wrap(async (req, res) => { adminOnly(req); res.json(await all("SELECT i.*, u.name AS used_name FROM invites i LEFT JOIN users u ON u.id=i.used_by WHERE i.used_by IS NULL AND i.expires_at > now() OR i.used_at > now() - interval '14 days' ORDER BY i.created_at DESC LIMIT 100")); }));
+app.get('/api/invites', wrap(async (req, res) => {
+  adminOnly(req);
+  res.json(await all(`SELECT i.*, ${INV_OPEN} AS open, COALESCE((SELECT json_agg(json_build_object('name', u.name, 'at', u.created_at) ORDER BY u.created_at) FROM users u WHERE u.invite_token=i.token), '[]') AS joined
+    FROM invites i WHERE ${INV_OPEN} OR i.used_at > now() - interval '14 days' ORDER BY i.created_at DESC LIMIT 100`));
+}));
 app.post('/api/invites', wrap(async (req, res) => {
   adminOnly(req);
   const b = req.body || {};
   const days = Math.min(30, Math.max(1, +b.days || 7));
-  const r = await one(`INSERT INTO invites(token,role,lang,note,created_by,expires_at) VALUES($1,$2,$3,$4,$5, now() + ($6 || ' days')::interval) RETURNING *`,
-    [crypto.randomBytes(18).toString('base64url'), b.role === 'admin' ? 'admin' : 'agent', ['ar', 'tr', 'en'].includes(b.lang) ? b.lang : 'ar', String(b.note || '').slice(0, 80), req.user.id, String(days)]);
+  // a manager link is always for one person: a shared admin link would make anyone who gets it a manager
+  const role = b.role === 'admin' ? 'admin' : 'agent', uses = role === 'admin' ? 1 : Math.min(100, Math.max(0, Math.floor(+b.uses))) || (+b.uses === 0 ? 0 : 1);
+  const r = await one(`INSERT INTO invites(token,role,lang,note,created_by,expires_at,max_uses) VALUES($1,$2,$3,$4,$5, now() + ($6 || ' days')::interval, $7) RETURNING *`,
+    [crypto.randomBytes(18).toString('base64url'), role, ['ar', 'tr', 'en'].includes(b.lang) ? b.lang : 'ar', String(b.note || '').slice(0, 80), req.user.id, String(days), uses]);
   res.json({ ...r, url: `${baseUrl(req)}/#join?t=${r.token}` });
 }));
-app.delete('/api/invites/:token', wrap(async (req, res) => { adminOnly(req); await q('DELETE FROM invites WHERE token=$1 AND used_by IS NULL', [req.params.token]); res.json({ ok: true }); }));
+app.delete('/api/invites/:token', wrap(async (req, res) => { adminOnly(req); await q('UPDATE invites SET expires_at=now() WHERE token=$1', [req.params.token]); res.json({ ok: true }); }));
 
 // ---------- saved reports (managers): a frozen copy of the report at the moment it was saved ----------
 const adminOnly = (req) => { if (req.user.role !== 'admin') throw Object.assign(new Error('للمدير فقط'), { status: 403 }); };
