@@ -95,22 +95,27 @@ export async function fetchMedia(row) {
 // chats imported before media references were kept: ask the phone to send that chat's history again
 const mediaAsked = new Map();
 const MEDIA_PH = "body ~ '^\\[(رسالة صوتية|صورة|فيديو|ملف|ملصق)\\]'";
-export async function syncChatMedia(lead) {
+const mediaRounds = new Map(); // lead -> { n, anchor } while it keeps paging back through the phone
+export async function syncChatMedia(lead, more = false) {
   const s = sessions.get(lead.wa_user);
   if (s?.status !== 'open' || !s.sock.fetchMessageHistory) return { ok: false, reason: 'offline' };
-  if (Date.now() - (mediaAsked.get(lead.id) || 0) < 120000) return { ok: true, waiting: true };
-  const ph = await one(`SELECT wa_id, created_at FROM messages WHERE lead_id=$1 AND wa_user=$2 AND media IS NULL AND wa_raw IS NULL AND wa_id IS NOT NULL AND ${MEDIA_PH} ORDER BY created_at DESC LIMIT 1`, [lead.id, lead.wa_user]);
-  if (!ph) return { ok: true, none: true };
+  if (!more && Date.now() - (mediaAsked.get(lead.id) || 0) < 120000) return { ok: true, waiting: true };
+  if (!more) mediaRounds.set(lead.id, { n: 0, tried: [] });
+  const rd = mediaRounds.get(lead.id) || { n: 0, tried: [] };
+  // files the phone has already been asked about and could not give are skipped, so paging moves on to older ones
+  const ph = await one(`SELECT wa_id, created_at FROM messages WHERE lead_id=$1 AND wa_user=$2 AND media IS NULL AND wa_raw IS NULL AND wa_id IS NOT NULL AND ${MEDIA_PH} AND NOT (wa_id = ANY($3::text[])) ORDER BY created_at DESC LIMIT 1`, [lead.id, lead.wa_user, rd.tried]);
+  if (!ph || rd.n >= 25) { mediaRounds.delete(lead.id); return { ok: true, none: !ph, done: !!ph }; }
   // the request returns messages older than the one named, so name the message just after the newest missing one
   const anchor = (await one(`SELECT wa_id, dir, created_at FROM messages WHERE lead_id=$1 AND wa_user=$2 AND wa_id IS NOT NULL AND dir IN ('in','out') AND created_at > $3 ORDER BY created_at LIMIT 1`, [lead.id, lead.wa_user, ph.created_at]))
     || { wa_id: ph.wa_id, dir: 'in', created_at: ph.created_at };
   const h = await one('SELECT jid, from_me FROM wa_hist WHERE uid=$1 AND wa_id=$2', [lead.wa_user, anchor.wa_id]);
   const jid = h?.jid || lead.wa_jid;
   if (!jid) return { ok: false, reason: 'nojid' };
+  mediaRounds.set(lead.id, { n: rd.n + 1, tried: [...rd.tried, ph.wa_id] });
   mediaAsked.set(lead.id, Date.now());
   try {
     await s.sock.fetchMessageHistory(50, { remoteJid: jid, id: anchor.wa_id, fromMe: h ? h.from_me : anchor.dir === 'out' }, new Date(anchor.created_at).getTime());
-    console.log('wa media history requested', lead.id);
+    console.log('wa media history requested', lead.id, 'round', rd.n + 1);
     return { ok: true, requested: true };
   } catch (e) { console.log('wa media history failed', e.message); return { ok: false, reason: 'failed' }; }
 }
@@ -390,7 +395,19 @@ export async function ingestHistory(uid, { chats = [], contacts = [], messages =
   }
   // chats that belong to leads already in the CRM: add the old messages to them straight away
   const linked = await autoLinkHistory(uid);
-  for (const id of mediaLeads) { const l = await one('SELECT id, agent_id FROM leads WHERE id=$1', [id]); if (l) emitLead(l); }
+  for (const id of mediaLeads) {
+    const l = await one('SELECT id, agent_id, wa_user, wa_jid FROM leads WHERE id=$1', [id]);
+    if (!l) continue;
+    emitLead(l);
+    // older files still missing in this chat: ask the phone for the next, older batch
+    if (mediaRounds.has(id)) setTimeout(() => syncChatMedia(l, true).catch(() => {}), 2500);
+  }
+  // a batch with no files in it still moves the paging point back: carry on for chats being paged on this number
+  for (const id of mediaRounds.keys()) {
+    if (mediaLeads.has(id)) continue;
+    const l = await one('SELECT id, agent_id, wa_user, wa_jid FROM leads WHERE id=$1 AND wa_user=$2', [id, uid]);
+    if (l) setTimeout(() => syncChatMedia(l, true).catch(() => {}), 2500);
+  }
   if (mediaLeads.size) console.log('wa media refs', uid, 'leads', mediaLeads.size);
   if (saved || touched.size) console.log('wa history', uid, 'messages', saved, 'chats', touched.size, 'linked', linked);
   if (saved) emit('wahist', { uid }, (u) => u.role === 'admin' || u.id === uid);

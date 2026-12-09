@@ -90,7 +90,7 @@ function mediaHTML(m) {
   if (m.mtype === 'image') return `<a href="${u}" target="_blank" rel="noopener"><img class="mimg" src="${u}" alt="صورة" loading="lazy"></a>${c}`;
   if (m.mtype === 'sticker') return `<img class="mstk" src="${u}" alt="ملصق" loading="lazy">`;
   if (m.mtype === 'video') return `<video class="mimg" src="${u}" controls preload="metadata"></video>${c}`;
-  if (m.mtype === 'audio') return `<audio class="maud" src="${u}" controls preload="none"></audio>`;
+  if (m.mtype === 'audio') return `<audio class="maud" src="${u}" controls preload="metadata"></audio>`;
   return `<a class="mdoc" href="${u}?dl=1">${ico('link', 's')}<span dir="auto">${esc(cap || 'ملف')}</span></a>`;
 }
 
