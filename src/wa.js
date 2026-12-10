@@ -68,11 +68,21 @@ function mediaOf(m) {
 async function saveMedia(uid, sock, m) {
   const md = mediaOf(m);
   if (!md || md.size > MEDIA_MAX || !m.key?.id) return null;
+  const dl = (msg) => Promise.race([
+    downloadMediaMessage(msg, 'buffer', {}),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 45000)),
+  ]);
   try {
-    const buf = await Promise.race([
-      downloadMediaMessage(md.inner, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage, logger: pino({ level: 'silent' }) }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 45000)),
-    ]);
+    let buf;
+    try { buf = await dl(md.inner); } catch (e) {
+      // an old file's link has expired on WhatsApp's servers (403/404/410): ask the phone to upload it again, then retry.
+      // (the library's own retry never fires: it reads error.status, but its errors carry output.statusCode)
+      const st = e?.output?.statusCode || e?.status;
+      if (![403, 404, 410].includes(st) || !sock.updateMediaMessage) throw e;
+      const fresh = await Promise.race([sock.updateMediaMessage(md.inner), new Promise((_, rej) => setTimeout(() => rej(new Error('phone did not re-upload')), 30000))]);
+      buf = await dl(fresh);
+      console.log('wa media reuploaded', md.type);
+    }
     if (!buf?.length) return null;
     fs.mkdirSync(MEDIA_DIR, { recursive: true });
     const name = `${uid}_${String(m.key.id).replace(/[^A-Za-z0-9_-]/g, '')}.${md.ext}`;
@@ -84,13 +94,22 @@ async function saveMedia(uid, sock, m) {
 // old chats: keep a small reference to each voice note / image instead of downloading thousands up front;
 // the file is fetched from WhatsApp the first time someone opens it in the CRM
 const rawOf = (m) => { const md = mediaOf(m); if (!md) return null; const r = JSON.stringify({ key: m.key, message: md.inner.message }, BufferJSON.replacer); return r.length < 60000 ? r : null; };
+const mediaFailed = new Map(); // message id -> time of the last failed download
 export async function fetchMedia(row) {
   const s = sessions.get(row.wa_user);
   if (!row.wa_raw || s?.status !== 'open') return null;
+  if (Date.now() - (mediaFailed.get(row.id) || 0) < 10 * 60000) return null;
+  if (fetchMedia.busy?.has(row.id)) return fetchMedia.busy.get(row.id);
   let m; try { m = JSON.parse(row.wa_raw, BufferJSON.reviver); } catch { return null; }
-  const r = await saveMedia(row.wa_user, s.sock, m);
-  if (r) await q('UPDATE messages SET media=$2, mtype=$3 WHERE id=$1', [row.id, r.media, r.mtype]);
-  return r;
+  fetchMedia.busy ||= new Map();
+  const job = (async () => {
+    const r = await saveMedia(row.wa_user, s.sock, m);
+    if (r) await q('UPDATE messages SET media=$2, mtype=$3 WHERE id=$1', [row.id, r.media, r.mtype]);
+    else mediaFailed.set(row.id, Date.now());
+    return r;
+  })().finally(() => fetchMedia.busy.delete(row.id));
+  fetchMedia.busy.set(row.id, job);
+  return job;
 }
 // chats imported before media references were kept: ask the phone to send that chat's history again
 const mediaAsked = new Map();

@@ -84,13 +84,21 @@ function stopRec(send, redraw, l) {
 }
 
 // ---------- WhatsApp media inside the chat ----------
+// a file WhatsApp could not give back: say so instead of an empty player
+function mediaGone(el) {
+  const w = document.createElement('div'); w.className = 'mgone';
+  w.innerHTML = `${ico('x', 's')}<span>تعذّر تحميل الملف من واتساب. يتطلب أن يكون هاتف المندوب متصلاً ولا يزال الملف عليه.</span> <a href="#">إعادة المحاولة</a>`;
+  const src = el.getAttribute('src');
+  w.querySelector('a').onclick = (e) => { e.preventDefault(); const a = document.createElement('audio'); a.className = 'maud'; a.controls = true; a.preload = 'metadata'; a.onerror = () => mediaGone(a); a.src = src + (src.includes('?') ? '&' : '?') + 'r=' + Date.now(); w.replaceWith(a); };
+  el.replaceWith(w);
+}
 function mediaHTML(m) {
   const u = `/api/media/${m.id}`, cap = String(m.body || '').replace(/^\[[^\]]+\]\s*/, '').trim();
   const c = cap ? `<div class="mcap" dir="auto">${esc(cap)}</div>` : '';
-  if (m.mtype === 'image') return `<a href="${u}" target="_blank" rel="noopener"><img class="mimg" src="${u}" alt="صورة" loading="lazy"></a>${c}`;
+  if (m.mtype === 'image') return `<a href="${u}" target="_blank" rel="noopener"><img class="mimg" src="${u}" alt="صورة" loading="lazy" onerror="mediaGone(this)"></a>${c}`;
   if (m.mtype === 'sticker') return `<img class="mstk" src="${u}" alt="ملصق" loading="lazy">`;
   if (m.mtype === 'video') return `<video class="mimg" src="${u}" controls preload="metadata"></video>${c}`;
-  if (m.mtype === 'audio') return `<audio class="maud" src="${u}" controls preload="metadata"></audio>`;
+  if (m.mtype === 'audio') return `<audio class="maud" src="${u}" controls preload="metadata" onerror="mediaGone(this)"></audio>`;
   return `<a class="mdoc" href="${u}?dl=1">${ico('link', 's')}<span dir="auto">${esc(cap || 'ملف')}</span></a>`;
 }
 
