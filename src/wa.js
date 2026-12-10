@@ -78,7 +78,7 @@ async function saveMedia(uid, sock, m) {
       // an old file's link has expired on WhatsApp's servers (403/404/410): ask the phone to upload it again, then retry.
       // (the library's own retry never fires: it reads error.status, but its errors carry output.statusCode)
       const st = e?.output?.statusCode || e?.status;
-      if (![403, 404, 410].includes(st) || !sock.updateMediaMessage) throw e;
+      if (!(st >= 400) || !sock.updateMediaMessage) throw e;
       const fresh = await Promise.race([sock.updateMediaMessage(md.inner), new Promise((_, rej) => setTimeout(() => rej(new Error('phone did not re-upload')), 30000))]);
       buf = await dl(fresh);
       console.log('wa media reuploaded', md.type);
@@ -88,7 +88,7 @@ async function saveMedia(uid, sock, m) {
     const name = `${uid}_${String(m.key.id).replace(/[^A-Za-z0-9_-]/g, '')}.${md.ext}`;
     fs.writeFileSync(path.join(MEDIA_DIR, name), buf);
     return { media: name, mtype: md.type };
-  } catch (e) { console.log('wa media failed', md.type, e.message); return null; }
+  } catch (e) { console.log('wa media failed', md.type, e?.output?.statusCode || '', String(e.message).replace(/https?:\/\/\S+/, '[url]')); return null; }
 }
 
 // old chats: keep a small reference to each voice note / image instead of downloading thousands up front;
