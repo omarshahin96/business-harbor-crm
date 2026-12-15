@@ -810,6 +810,34 @@ async function backfillProfiles(uid, sock) {
   if (rows.length) console.log('wa backfill', uid, 'leads', rows.length, 'photos', pics);
 }
 
+// watchdog: a linked number that stays off for 10 minutes alerts every manager (and its owner) on their phones;
+// another alert when it comes back. Numbers stopped on purpose (disconnected from the CRM) are not watched.
+const down = new Map(); // uid -> { since, alerted }
+const DOWN_MS = +process.env.WA_DOWN_MS || 10 * 60000;
+async function alertDown(uid, back) {
+  const u = await one('SELECT name FROM users WHERE id=$1', [uid]);
+  const admins = await all("SELECT id FROM users WHERE role='admin' AND active");
+  const to = new Set([...admins.map((a) => a.id), uid]);
+  const txt = back ? `عاد رقم واتساب ${u?.name || ''} للاتصال، والرسائل التي وصلت خلال الانقطاع تُستلم الآن`
+    : `رقم واتساب ${u?.name || ''} غير متصل منذ أكثر من 10 دقائق. الرسائل الجديدة لا تظهر في النظام حتى يعود. النظام يعيد المحاولة تلقائياً؛ تأكد أن هاتف المندوب يعمل ومتصل بالإنترنت`;
+  for (const id of to) await notify(id, 'wa', txt).catch(() => {});
+  console.log('wa watchdog', uid, back ? 'back' : 'down alert');
+}
+setInterval(() => {
+  const base = path.join(DATA_DIR, 'wa');
+  let dirs = []; try { dirs = fs.readdirSync(base).filter((d) => { try { return !!JSON.parse(fs.readFileSync(path.join(base, d, 'creds.json'), 'utf8')).registered; } catch { return false; } }).map(Number); } catch { /* none */ } // completed links only
+  for (const uid of dirs) {
+    const st = sessions.get(uid)?.status;
+    if (st === 'disconnected') { down.delete(uid); continue; } // stopped on purpose
+    if (st === 'open') { const d = down.get(uid); if (d?.alerted) alertDown(uid, true).catch(() => {}); down.delete(uid); continue; }
+    const d = down.get(uid) || { since: Date.now(), alerted: false };
+    down.set(uid, d);
+    if (!d.alerted && Date.now() - d.since > DOWN_MS) { d.alerted = true; alertDown(uid, false).catch(() => {}); }
+    // a session that is not even trying any more gets restarted
+    if (!st || st === 'failed') start(uid).catch(() => {});
+  }
+}, Math.min(60000, DOWN_MS / 2)).unref?.();
+
 export function bootAll() {
   const base = path.join(DATA_DIR, 'wa');
   if (!fs.existsSync(base)) return;
