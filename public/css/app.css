@@ -745,3 +745,8 @@ ol.steps .i{vertical-align:-3px;color:var(--pri)}
 .msg .mcard.col{flex-direction:column;gap:3px}.msg .mcard>span{display:flex;flex-direction:column;gap:2px}.msg .mcard .mci{font-size:22px;line-height:1}
 .msg .mdoc{display:flex;gap:8px;align-items:center;text-decoration:none;color:inherit}.msg .mdoc>span{display:flex;flex-direction:column}.msg .mdn{font-weight:700;word-break:break-all}
 .msg .mdel{color:var(--muted);font-style:italic}
+.mform label:not(.chk){display:grid;gap:5px;font-size:12.5px;color:var(--mut)}
+.mform label:not(.chk) input,.mform label:not(.chk) select{font-size:13.5px;color:var(--ink)}
+.roi td.n,.roi th.n{text-align:end;white-space:nowrap}
+.roi .best{color:var(--ok,#16a34a);font-weight:700}.roi .worst{color:var(--bad,#dc2626);font-weight:700}
+.roi tfoot td{font-weight:700;border-top:2px solid var(--line)}

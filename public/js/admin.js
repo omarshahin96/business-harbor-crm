@@ -1,5 +1,6 @@
 // Settings (team, distribution, pipeline, fields, API keys, webhooks) and Integrations (WhatsApp, Facebook lead forms)
 let WAH = {}, WHF = { q: '', t: 'new', sel: new Set() };
+let META = null;
 let setTab = 'team', KEYS = null, HOOKS = null, NEWKEY = null, FBF = null, FBP = null;
 const STABS = [['team', 'الفريق', 'users'], ['dist', 'التوزيع والمهلة', 'bolt'], ['stages', 'المراحل والأسباب', 'kanban'], ['fields', 'الحقول والوسوم', 'list'], ['api', 'المفاتيح API', 'key'], ['hooks', 'Webhooks', 'link']];
 const RF = () => [['src', 'المصدر'], ['campaign', 'اسم الحملة'], ['form', 'اسم النموذج'], ['adset', 'المجموعة الإعلانية'], ['ad', 'الإعلان'], ...S.fields.map((f) => ['cf:' + f.id, f.n])];
@@ -203,9 +204,39 @@ ${fb.enabled ? `<div style="margin-top:16px"><div class="row"><h3 style="font-si
 <div class="tw" style="box-shadow:none;margin-top:8px"><table><thead><tr><th>النموذج</th><th>الحالة</th><th class="n">عملاء محتملون على فيسبوك</th><th class="n">في الـ CRM</th><th>الأسئلة</th><th></th></tr></thead><tbody>${(FBF || []).map((f) => `<tr><td><b>${esc(f.name)}</b></td><td>${f.status === 'ACTIVE' ? '<span class="tag good">يعمل</span>' : `<span class="tag o">${esc(f.status || '')}</span>`}</td><td class="n">${f.leads ?? '—'}</td><td class="n">${LEADS.filter((l) => l.form === f.name).length}</td><td>${f.needs ? '<span class="tag warn">يحتاج إلى ربط</span>' : `<span class="tag good">${(f.questions || []).length} سؤال مربوط</span>`}</td><td><button class="btn xs" data-fmap="${esc(f.id)}">ربط الأسئلة</button></td></tr>`).join('') || `<tr><td colspan="6" class="empty">${FBF?.err ? esc(FBF.err) : FBF ? 'لا توجد نماذج على الصفحة' : 'جارٍ التحميل...'}</td></tr>`}</tbody></table></div></div>` : ''}
 <details style="margin-top:14px"><summary class="sm muted">ربط يدوي بالرمز (إذا كنت لا تريد إنشاء تطبيق Meta)</summary><form id="fbF" class="row wrap" style="margin-top:10px"><input id="fbPage" dir="ltr" placeholder="Page ID" value="${esc(fb.pageId || '')}" required><input id="fbTok" type="password" dir="ltr" placeholder="${fb.token ? 'الرمز محفوظ، أدخل رمزاً جديداً لتغييره' : 'Page Access Token'}" style="flex:1;min-width:220px"><select id="fbBack">${opt([['0', 'من الآن فقط'], ['7', 'اسحب آخر 7 أيام'], ['30', 'اسحب آخر 30 يوماً'], ['90', 'اسحب آخر 90 يوماً']], '0')}</select><button class="btn">ربط</button></form>
 <ol class="steps"><li>Business Manager ← System Users ← System User بصلاحية Admin.</li><li>أضف الصفحة له كأصل بصلاحية كاملة، وأضف له التطبيق.</li><li>Generate Token بصلاحيات: leads_retrieval, pages_show_list, pages_read_engagement, pages_manage_ads, pages_manage_metadata, ads_read.</li></ol></details></div></div>` : ''}
+${isAdmin() ? metaCard() : ''}
 <div class="card" style="margin-bottom:14px"><div class="bd"><div class="ihead"><span class="lg" style="background:#6E3287">${ico('link')}</span><div class="grow"><h3>الموقع وصفحات الهبوط و Zapier</h3><p>يمكن لأي نموذج خارج فيسبوك إرسال العملاء المحتملين مباشرة إلى API، ويرسل النظام الأحداث إلى أي نظام آخر عبر Webhooks.</p></div>${isAdmin() ? `<a class="btn" href="#settings?tab=api">${ico('key', 's')}المفاتيح API</a><a class="btn" href="#settings?tab=hooks">Webhooks</a>` : ''}</div></div></div>
 <div class="integ">${waBlock(ME)}${isAdmin() ? USERS.filter((u) => u.id !== ME.id && u.active).map(waBlock).join('') : ''}</div></div>`;
 };
+// Meta Conversions API: send lead quality (stages) back to Meta, and read ad spend for the return report
+function metaCard() {
+  if (META == null) { META = { loading: true }; api('/api/meta').then((r) => { META = r; if (view === 'integrations') render(); }).catch((e) => { META = { err: e.message }; if (view === 'integrations') render(); }); }
+  const c = META.conf || {}, st = META.stats || {};
+  const ready = c.enabled && c.token && c.datasetId;
+  const stages = S.stages.filter((x) => x.k !== 'lost');
+  return `<div class="card" style="margin-bottom:14px"><div class="bd"><div class="ihead"><span class="lg" style="background:#0866ff">${ico('target')}</span><div class="grow"><h3>${LANG === 'en' ? 'Lead quality back to Meta' : 'إرجاع جودة العملاء إلى Meta'} ${ready ? '<span class="tag ok">مفعّل</span>' : '<span class="tag">غير مفعّل</span>'}</h3>
+<p translate="no">${LANG === 'en' ? 'When a lead reaches a stage you choose (interested, meeting, won…), the system sends the event to Meta through the Conversions API, so campaigns optimise for leads that actually convert, not just any lead. The same connection pulls ad spend for the ad return report on the Reports page.' : 'عندما يصل العميل لمرحلة معيّنة (مهتم، اجتماع، تعاقد…) يُرسل النظام الحدث إلى Meta عبر Conversions API، لتُحسّن الحملات على العملاء الذين يتعاقدون فعلاً وليس على أي ليد. ونفس الربط يسحب الصرف الإعلاني لتقرير العائد في صفحة التقارير.'}</p></div></div>
+${ready ? `<div class="row wrap" style="margin:10px 0;gap:14px"><span>${LANG === 'en' ? 'Events received by Meta in 30 days' : 'أحداث وصلت إلى Meta خلال 30 يوماً'}: <b>${st.ok || 0}</b></span>${st.failed ? `<span class="tag warn">${st.failed} فشل</span>` : ''}</div>` : ''}
+<form id="metaF" class="mform">
+<div class="g2"><label>رمز الوصول (System User Token)<input id="mTok" dir="ltr" type="password" autocomplete="off" placeholder="${c.token ? 'محفوظ: اتركه فارغاً للإبقاء عليه' : 'EAAG…'}"></label>
+<label>رقم مجموعة البيانات (Dataset / Pixel ID)<input id="mDs" dir="ltr" value="${esc(c.datasetId || '')}" placeholder="1234567890"></label>
+<label>رقم الحساب الإعلاني (Ad account ID)<input id="mAcc" dir="ltr" value="${esc(c.adAccountId || '')}" placeholder="act_1234567890"></label>
+<label>العملة لقيمة التعاقد<input id="mCur" dir="ltr" value="${esc(c.currency || '')}" placeholder="USD"></label>
+<label>رمز اختبار الأحداث (اختياري)<input id="mTest" dir="ltr" value="${esc(c.testCode || '')}" placeholder="TEST12345"></label>
+<label>«عميل مؤهل» في تقرير العائد يبدأ من مرحلة<select id="mQual">${stages.filter((x) => (x.k || 'open') === 'open').map((x) => `<option value="${x.id}"${(c.qualifiedStage || 'interested') === x.id ? ' selected' : ''}>${esc(x.n)}</option>`).join('')}</select></label></div>
+<h4 style="margin:14px 0 6px;font-size:13px">الحدث الذي يُرسل عند كل مرحلة (اتركه فارغاً لعدم الإرسال)</h4>
+<div class="g3">${stages.map((x) => `<label>${esc(x.n)}<input data-mev="${x.id}" dir="ltr" value="${esc((c.events || {})[x.id] || '')}" placeholder="—"></label>`).join('')}</div>
+<label class="chk" style="margin-top:12px"><input type="checkbox" id="mOn"${c.enabled ? ' checked' : ''}> تفعيل الإرسال</label>
+<div class="row wrap" style="margin-top:12px"><button class="btn pri">حفظ</button><button type="button" class="btn" id="mTestB">اختبار الربط</button></div></form>
+<details style="margin-top:12px"><summary class="sm muted">من أين أحصل على هذه البيانات؟</summary><ol class="steps">
+<li>Business Manager ← Events Manager ← اختر مجموعة البيانات (Pixel) وانسخ رقمها. إن لم تكن موجودة أنشئ واحدة من «ربط مصدر بيانات» ← CRM.</li>
+<li>Business Settings ← System Users ← أضف System User، وأعطه مجموعة البيانات والحساب الإعلاني كأصول.</li>
+<li>Generate Token بصلاحيات <span dir="ltr">ads_management, ads_read, business_management</span> وألصقه هنا. لا ترسله في أي محادثة.</li>
+<li>بعد الحفظ اضغط «اختبار الربط»، ثم من Events Manager ← Test events تأكد من وصول الحدث.</li>
+<li>في الحملة: هدف Leads ← Conversion location: Instant forms ← Performance goal: «Maximize number of conversion leads».</li></ol></details>
+${(META.events || []).length ? `<div class="tw" style="box-shadow:none;margin-top:12px"><table><thead><tr><th>العميل</th><th>الحدث</th><th>الحالة</th><th>الوقت</th></tr></thead><tbody>${META.events.map((e) => `<tr><td>${e.lead_id ? `<a href="#lead/${e.lead_id}">${esc(e.name || '#' + e.lead_id)}</a>` : '—'}</td><td dir="ltr">${esc(e.event)}</td><td>${e.ok ? '<span class="tag ok">وصل</span>' : e.ok === false ? `<span class="tag warn" title="${esc(e.error || '')}">فشل</span> <small class="muted">${esc((e.error || '').slice(0, 80))}</small>` : '<span class="tag">قيد الإرسال</span>'}</td><td class="sm muted">${ago(new Date(e.created_at))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+${META.err ? `<div class="warnbar" style="display:block;margin-top:10px">${esc(META.err)}</div>` : ''}</div></div>`;
+}
 function fbMapDialog(f) {
   const STDK = { full_name: 'name', first_name: 'name', last_name: 'name', phone_number: 'phone', phone: 'phone', email: 'email', work_email: 'email', work_phone_number: 'phone' };
   const T0 = [['name', 'الاسم'], ['phone', 'الرقم'], ['email', 'البريد الإلكتروني'], ...S.fields.map((x) => ['cf:' + x.id, 'حقل: ' + x.n]), ['note', 'ملاحظة على البطاقة'], ['keep', 'اتركها في إجابات النموذج فقط']];
@@ -245,6 +276,18 @@ B.integrations = (v) => {
   on('fbOff', async () => { await tryApi(() => api('/api/fb/disable', { method: 'POST' }), 'تم الإيقاف'); FBF = null; refresh(); });
   on('fbRef', () => { FBF = null; render(); });
   v.querySelectorAll('[data-fmap]').forEach((b) => (b.onclick = () => fbMapDialog(FBF.find((f) => f.id === b.dataset.fmap))));
+  const mf = $('metaF');
+  if (mf) {
+    mf.onsubmit = async (e) => {
+      e.preventDefault();
+      const events = {}; mf.querySelectorAll('[data-mev]').forEach((i) => { events[i.dataset.mev] = i.value.trim(); });
+      const body = { datasetId: $('mDs').value, adAccountId: $('mAcc').value, currency: $('mCur').value.trim().toUpperCase(), testCode: $('mTest').value, qualifiedStage: $('mQual').value, enabled: $('mOn').checked, events };
+      if ($('mTok').value.trim()) body.token = $('mTok').value.trim();
+      const r = await tryApi(() => api('/api/meta', { method: 'PUT', body }), 'تم الحفظ');
+      if (r) { META = null; render(); }
+    };
+    on('mTestB', async () => { const r = await tryApi(() => api('/api/meta/test', { method: 'POST' })); if (r) toast(`الربط يعمل: وصل ${r.received || 0} حدث اختبار${r.account ? ' · الحساب: ' + r.account.name + ' (' + r.account.currency + ')' : ''}`); });
+  }
   const f = $('fbF');
   if (f) f.onsubmit = async (e) => { e.preventDefault(); const r = await tryApi(() => api('/api/fb/connect', { method: 'POST', body: { pageId: $('fbPage').value.trim(), token: $('fbTok').value.trim(), backfillDays: +$('fbBack').value } }), 'تم ربط الصفحة'); if (r) { FBF = null; await refresh(); } };
 };

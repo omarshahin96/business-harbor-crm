@@ -89,6 +89,8 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS close_reason text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS first_agent int;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS reached jsonb NOT NULL DEFAULT '{}';
+    CREATE TABLE IF NOT EXISTS meta_events(id serial PRIMARY KEY, lead_id int REFERENCES leads(id) ON DELETE CASCADE, event text NOT NULL,
+      ok boolean, matched boolean, error text, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(lead_id, event));
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS closed_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS escalated boolean NOT NULL DEFAULT false;

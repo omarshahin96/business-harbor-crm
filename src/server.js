@@ -12,6 +12,7 @@ import * as wa from './wa.js';
 import * as fb from './fb.js';
 import * as demo from './demo.js';
 import * as push from './push.js';
+import * as meta from './meta.js';
 
 const app = express();
 const SECRET = process.env.SESSION_SECRET || 'dev-secret-change-me';
@@ -88,7 +89,7 @@ async function getLead(req) {
   if (!l || !canSee(req.user, l)) throw Object.assign(new Error('العميل غير موجود'), { status: 404 });
   return l;
 }
-const publicSettings = (s) => { const { brandLogo, brandMark, brandIcon, vapid, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
+const publicSettings = (s) => { const { brandLogo, brandMark, brandIcon, vapid, meta: _m, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
 
 // ---------- brand logo (public: the login screen needs it) ----------
 const sendImg = (key) => wrap(async (req, res) => {
@@ -609,6 +610,20 @@ app.post('/api/fb/disable', admin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 app.post('/api/fb/poll', admin, wrap(async (req, res) => { await fb.poll(); res.json(publicSettings(await getSettings()).fb); }));
+// ---------- Meta ads: Conversions API (lead quality back to Meta) and ad spend ----------
+app.get('/api/meta', admin, wrap(async (req, res) => res.json({ conf: meta.publicConf(await meta.conf()), events: await meta.recentEvents(), stats: await meta.stats() })));
+app.put('/api/meta', admin, wrap(async (req, res) => res.json({ conf: await meta.save(req.body || {}) })));
+app.post('/api/meta/test', admin, wrap(async (req, res) => {
+  const m = await meta.conf();
+  if (!m.token || !m.datasetId) return res.status(400).json({ error: 'أدخل رمز الوصول ورقم مجموعة البيانات (Dataset) أولاً' });
+  try { res.json(await meta.test(m)); } catch (e) { res.status(400).json({ error: e.message }); }
+}));
+app.get('/api/meta/spend', admin, wrap(async (req, res) => {
+  const d = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null;
+  const until = d(req.query.until) || new Date().toISOString().slice(0, 10);
+  const since = d(req.query.since) || new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+  try { res.json(await meta.spendReport({ since, until, level: req.query.level })); } catch (e) { res.status(400).json({ error: e.message }); }
+}));
 app.get('/api/fb/forms', admin, wrap(async (req, res) => {
   const s = await getSettings();
   if (!s.fb.token) return res.json({ forms: [] });

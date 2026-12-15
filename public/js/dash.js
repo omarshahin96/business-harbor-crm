@@ -161,7 +161,7 @@ B.dash = (v) => {
 const RP = Object.assign({ range: 30, bd: 'agent', filter: { logic: 'and', conds: [] }, from: '', to: '' }, LS.get('rp', {}));
 RP.tab = 'live'; RP.open = null;
 let SAVED = null; const SNAP = {}; // saved reports list, and loaded snapshots
-const rpSave = () => LS.set('rp', { range: RP.range, bd: RP.bd, filter: RP.filter, from: RP.from, to: RP.to });
+const rpSave = () => LS.set('rp', { range: RP.range, bd: RP.bd, roiLv: RP.roiLv, filter: RP.filter, from: RP.from, to: RP.to });
 const rpConds = () => (RP.filter?.conds || []).filter(condOk);
 function rpPeriod() {
   if (RP.range === 'c') { const f = RP.from ? T(RP.from + 'T00:00:00') : 0, t = RP.to ? T(RP.to + 'T23:59:59') : Infinity; return [f, t]; }
@@ -173,6 +173,7 @@ async function loadSaved() { SAVED = await api('/api/reports').catch(() => []); 
 
 V.reports = () => {
   if (RP.tab === 'saved') return savedListHTML();
+  if (RP.tab === 'roi') return roiHTML();
   if (RP.open) { const sn = SNAP[RP.open]; if (!sn) { api('/api/reports/' + RP.open).then((r) => { SNAP[r.id] = r; render(); }).catch((e) => { toast(e.message, 'bad'); RP.open = null; render(); }); return '<div class="page"><p class="empty">جارٍ تحميل التقرير…</p></div>'; }
     return reportHTML(sn.data.leads, sn.data.tasks, sn); }
   return reportHTML(rpLeads(), TASKS, null);
@@ -185,7 +186,39 @@ function savedListHTML() {
 ${rows.map((r) => `<tr><td><a data-ro="${r.id}"><b dir="auto">${esc(r.name)}</b></a>${r.note ? `<div class="sm faint" dir="auto">${esc(r.note)}</div>` : ''}</td><td class="sm">${esc(r.meta?.period || '')}</td><td class="sm">${(r.meta?.conds || []).map((c) => `<span class="tag">${esc(c)}</span>`).join(' ') || '<span class="faint">بدون</span>'}</td><td class="n">${r.meta?.n ?? ''}</td><td>${esc(uName(r.created_by))}</td><td class="sm">${dt(r.created_at)}</td><td style="text-align:end;white-space:nowrap"><button class="btn sm" data-ro="${r.id}">فتح</button> <button class="btn sm ghost" data-rdel="${r.id}" title="حذف">${ico('trash', 's')}</button></td></tr>`).join('')
   || `<tr><td colspan="7" class="empty">${SAVED ? 'لا توجد تقارير محفوظة بعد. اضبط التقرير ثم اضغط «حفظ التقرير».' : 'جارٍ التحميل…'}</td></tr>`}</tbody></table></div></div>`;
 }
-const rpTabs = () => `<div class="seg"><button data-rtab="live" aria-pressed="${RP.tab === 'live' && !RP.open}">التقرير المباشر</button><button data-rtab="saved" aria-pressed="${RP.tab === 'saved' || !!RP.open}">المحفوظة${SAVED?.length ? ` <span class="k">${SAVED.length}</span>` : ''}</button></div>`;
+const rpTabs = () => `<div class="seg"><button data-rtab="live" aria-pressed="${RP.tab === 'live' && !RP.open}">التقرير المباشر</button>${isAdmin() ? `<button data-rtab="roi" aria-pressed="${RP.tab === 'roi'}">العائد الإعلاني</button>` : ''}<button data-rtab="saved" aria-pressed="${RP.tab === 'saved' || !!RP.open}">المحفوظة${SAVED?.length ? ` <span class="k">${SAVED.length}</span>` : ''}</button></div>`;
+// ad return: Meta spend per campaign / ad set / ad joined with the leads, their stages and contract value
+let ROI = {};
+function roiDates() {
+  const iso = (t) => new Date(t).toISOString().slice(0, 10), today = iso(Date.now());
+  if (RP.range === 'c') return [RP.from || iso(Date.now() - 29 * D), RP.to || today];
+  return [iso(Date.now() - ((RP.range || 365) - 1) * D), today];
+}
+function roiHTML() {
+  const lv = RP.roiLv || 'campaign', [since, until] = roiDates(), key = `${lv}|${since}|${until}`;
+  const r = ROI[key];
+  if (!r) { ROI[key] = { loading: true }; api(`/api/meta/spend?level=${lv}&since=${since}&until=${until}`).then((x) => { ROI[key] = x; if (view === 'reports') render(); }).catch((e) => { ROI[key] = { err: e.message }; if (view === 'reports') render(); }); }
+  const cur = r?.currency || '';
+  const m = (v) => (v == null ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: v < 100 ? 2 : 0 }));
+  const rows = r?.rows || [];
+  const withLeads = rows.filter((x) => x.spend > 0 && x.qualified > 0);
+  const best = withLeads.length > 1 ? Math.min(...withLeads.map((x) => x.cpq)) : null, worst = withLeads.length > 1 ? Math.max(...withLeads.map((x) => x.cpq)) : null;
+  const t = r?.total;
+  const head = `<div class="ph"><div><h2>التقارير</h2><p>${LANG === 'en' ? 'Meta spend against the actual leads and contracts in the CRM' : 'الصرف من Meta مقابل العملاء والتعاقدات الفعلية في النظام'}</p></div><div class="act">${rpTabs()}</div></div>
+<div class="tb rptb"><div class="seg">${[[7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم'], [0, 'سنة'], ['c', 'فترة مخصصة']].map(([v, n]) => `<button data-rg="${v}" aria-pressed="${RP.range === v}">${n}</button>`).join('')}</div>
+${RP.range === 'c' ? `<input type="date" id="rpFrom" value="${RP.from || ''}"><input type="date" id="rpTo" value="${RP.to || ''}">` : ''}
+<div class="seg">${[['campaign', 'الحملة'], ['adset', 'المجموعة الإعلانية'], ['ad', 'الإعلان']].map(([v, n]) => `<button data-rlv="${v}" aria-pressed="${lv === v}">${n}</button>`).join('')}</div>
+<span class="grow"></span><button class="btn sm" id="roiRef">${ico('trend', 's')}تحديث</button>${rows.length ? `<button class="btn sm" id="roiCsv">${ico('dl', 's')}Excel</button>` : ''}</div>`;
+  if (!r || r.loading) return `<div class="page">${head}<p class="empty">جارٍ سحب الصرف من Meta…</p></div>`;
+  if (r.err) return `<div class="page">${head}<div class="card"><div class="bd"><p>${esc(r.err)}</p><p class="sm muted">أدخل رمز الوصول ورقم الحساب الإعلاني من <a href="#integrations">التكاملات ← إرجاع جودة العملاء إلى Meta</a>.</p></div></div></div>`;
+  const K = [kpi('money', 'الصرف', `${m(t.spend)} ${cur}`, `${since} → ${until}`), kpi('users', 'تكلفة الليد', m(t.cpl), `${t.paid.leads} ليد من إعلانات بها صرف`), kpi('check', 'تكلفة الليد المؤهل', m(t.cpq), `${t.paid.qualified} مؤهل · ${pct(t.paid.qualified, t.paid.leads)}%`),
+    kpi('target', 'تكلفة التعاقد', m(t.cpw), `${t.paid.won} تعاقد`), kpi('trend', LANG === 'en' ? 'Return on ad spend (ROAS)' : 'العائد على الصرف (ROAS)', t.roas == null ? '—' : t.roas.toFixed(2) + 'x', `قيمة العقود ${m(t.paid.value)}`)];
+  return `<div class="page">${head}<div class="kpis">${K.join('')}</div>
+<div class="tw roi" style="margin-top:14px"><table><thead><tr><th>${{ campaign: 'الحملة', adset: 'المجموعة الإعلانية', ad: 'الإعلان' }[lv]}</th><th class="n">الصرف</th><th class="n">نقرات</th><th class="n">ليدات</th><th class="n">تكلفة الليد</th><th class="n">مؤهل</th><th class="n">تكلفة المؤهل</th><th class="n">غير صالح</th><th class="n">تعاقد</th><th class="n">تكلفة التعاقد</th><th class="n">قيمة العقود</th><th class="n">ROAS</th></tr></thead><tbody>
+${rows.map((x) => `<tr><td dir="auto">${esc(x.name)}${!x.spend && x.leads ? ` <span class="tag" title="${tr('لم يُعثر على صرف بنفس الاسم في Meta')}">${tr('بدون صرف')}</span>` : ''}</td><td class="n">${m(x.spend)}</td><td class="n">${x.clicks || '—'}</td><td class="n">${x.leads}</td><td class="n">${m(x.cpl)}</td><td class="n">${x.qualified} <small class="muted">${pct(x.qualified, x.leads)}%</small></td><td class="n ${x.cpq != null && x.cpq === best ? 'best' : x.cpq != null && x.cpq === worst ? 'worst' : ''}">${m(x.cpq)}</td><td class="n">${x.junk}</td><td class="n">${x.won}</td><td class="n">${m(x.cpw)}</td><td class="n">${m(x.value)}</td><td class="n">${x.roas == null ? '—' : x.roas.toFixed(2) + 'x'}</td></tr>`).join('') || `<tr><td colspan="12" class="empty">لا يوجد صرف أو ليدات في هذه الفترة</td></tr>`}
+</tbody>${rows.length ? `<tfoot><tr><td>الإجمالي</td><td class="n">${m(t.spend)}</td><td class="n">${t.clicks}</td><td class="n">${t.leads}</td><td class="n">${m(t.cpl)}</td><td class="n">${t.qualified}</td><td class="n">${m(t.cpq)}</td><td class="n">${t.junk}</td><td class="n">${t.won}</td><td class="n">${m(t.cpw)}</td><td class="n">${m(t.value)}</td><td class="n">${t.roas == null ? '—' : t.roas.toFixed(2) + 'x'}</td></tr></tfoot>` : ''}</table></div>
+<p class="sm muted" style="margin-top:10px" translate="no">${LANG === 'en' ? `Matched by name: campaign, ad set and ad as they came with the lead from the Facebook form. "Qualified" = reached "${esc(tr(S.stages.find((x) => x.id === (r.qualified_stage || 'interested'))?.n || 'مهتم'))}" or later. Green is the cheapest cost per qualified lead, red the most expensive. Currency: ${esc(cur || '—')}.` : `الربط بالاسم: الحملة والمجموعة والإعلان كما وصلت مع الليد من نموذج فيسبوك. «مؤهل» = وصل لمرحلة «${esc(S.stages.find((x) => x.id === (r.qualified_stage || 'interested'))?.n || 'مهتم')}» أو بعدها. الأخضر أرخص تكلفة مؤهل، والأحمر أغلاها. العملة: ${esc(cur || '—')}.`}</p></div>`;
+}
 function reportHTML(L, TK, snap) {
   const fn = funnel(L), validN = fn[1][1];
   const fr = L.filter((l) => l.first_response_min != null).map((l) => l.first_response_min), med = median(fr);
@@ -238,6 +271,10 @@ B.reports = (v) => {
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   if (!SAVED) loadSaved();
   v.querySelectorAll('[data-rtab]').forEach((b) => (b.onclick = () => { RP.tab = b.dataset.rtab; RP.open = null; render(); }));
+  v.querySelectorAll('[data-rlv]').forEach((b) => (b.onclick = () => { RP.roiLv = b.dataset.rlv; rpSave(); render(); }));
+  on('roiRef', () => { ROI = {}; render(); });
+  on('roiCsv', () => { const [since, until] = roiDates(), r = ROI[`${RP.roiLv || 'campaign'}|${since}|${until}`]; if (!r?.rows) return;
+    download(`ad-return-${since}-${until}.csv`, csv([['Name', 'Spend', 'Clicks', 'Leads', 'CPL', 'Qualified', 'Cost per qualified', 'Junk', 'Won', 'Cost per won', 'Value', 'ROAS'], ...r.rows.map((x) => [x.name, x.spend.toFixed(2), x.clicks, x.leads, x.cpl?.toFixed(2) ?? '', x.qualified, x.cpq?.toFixed(2) ?? '', x.junk, x.won, x.cpw?.toFixed(2) ?? '', x.value, x.roas?.toFixed(2) ?? ''])])); });
   v.querySelectorAll('[data-ro]').forEach((b) => (b.onclick = () => { RP.open = +b.dataset.ro; RP.tab = 'live'; render(); }));
   v.querySelectorAll('[data-rdel]').forEach((b) => (b.onclick = async () => { if (!b.dataset.c) { b.dataset.c = 1; b.style.color = 'var(--bad)'; toast('اضغط مرة أخرى لحذف التقرير'); return; } if (await tryApi(() => api('/api/reports/' + b.dataset.rdel, { method: 'DELETE' }), 'تم حذف التقرير')) { SAVED = SAVED.filter((r) => r.id !== +b.dataset.rdel); render(); } }));
   on('rpBack', () => { RP.open = null; RP.tab = 'saved'; render(); });

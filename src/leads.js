@@ -3,6 +3,7 @@ import { q, one, all, getSettings, setSetting, log, normPhone, closedIds } from 
 import { emitLead, emitUser } from './bus.js';
 import { fire } from './hooks.js';
 import { pushTo } from './push.js';
+import { sendStage } from './meta.js';
 
 function fieldValue(lead, f) {
   if (f.startsWith('cf:')) return String((lead.cf || {})[f.slice(3)] ?? '');
@@ -190,6 +191,7 @@ export async function changeStage(l, stageId, reason = null, by = null) {
   await log(l.id, `المرحلة: ${st.n}${reasons ? ' · السبب: ' + reason : ''}`, by);
   if (k !== 'open') await resolveNotifs(l.id, ['sla', 'lead', 'task', 'escalate']);
   fire('lead.stage_changed', { lead_id: l.id, from: l.stage, to: stageId });
+  sendStage(l.id, stageId).catch((e) => console.log('meta capi', e.message));
   if (k === 'won') fire('lead.won', { lead_id: l.id });
   if (k === 'lost' || k === 'junk') fire('lead.lost', { lead_id: l.id });
   return true;
