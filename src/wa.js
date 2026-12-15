@@ -492,11 +492,15 @@ export async function historyHide(uid, jids, hidden = true) {
 export async function connect(uid) {
   const prev = sessions.get(uid);
   if (prev?.sock && ['open', 'qr'].includes(prev.status)) return publicState(uid);
-  const stuck = (fails.get(uid) || 0) >= 2 || prev?.status === 'failed';
+  const registered = (() => { try { return !!JSON.parse(fs.readFileSync(path.join(dirFor(uid), 'creds.json'), 'utf8')).registered; } catch { return false; } })();
+  // a saved link is tried once more before it is thrown away; pressing connect again while it still fails starts a new QR
+  const stuck = registered ? !!prev?.resumeTried && ((fails.get(uid) || 0) >= 2 || prev?.status === 'failed') : ((fails.get(uid) || 0) >= 2 || prev?.status === 'failed');
   if (prev?.sock) { prev.status = 'disconnected'; try { prev.sock.end(); } catch { /* ignore */ } }
   sessions.delete(uid); fails.delete(uid);
   if (stuck) fs.rmSync(dirFor(uid), { recursive: true, force: true });
-  return start(uid);
+  const r = await start(uid);
+  const ns = sessions.get(uid); if (ns && registered && !stuck) ns.resumeTried = true;
+  return r;
 }
 
 // WhatsApp closes the connection (428/405) when the web client version is stale: take the version WhatsApp Web
@@ -547,7 +551,7 @@ export async function start(uid) {
     if (u.connection) console.log('wa', uid, u.connection, u.lastDisconnect?.error?.output?.statusCode || '');
     if (u.connection === 'open') {
       fails.delete(uid);
-      sess.status = 'open'; sess.qr = null; sess.error = null;
+      sess.status = 'open'; sess.qr = null; sess.error = null; sess.resumeTried = false; fails.delete(uid);
       sess.me = jidNormalizedUser(sock.user?.id || '').split('@')[0];
       pushState(uid);
       setTimeout(retryLids, 20000).unref?.();
@@ -573,7 +577,15 @@ export async function start(uid) {
       if (code === 428 || code === 405) VER = null;
       // a brand-new link that keeps being refused: fall back to the device type that linked fine before
       if (!state.creds?.registered && n >= 2 && kind !== 'Chrome') { try { fs.writeFileSync(bf, JSON.stringify({ kind: 'Chrome' })); } catch { /* ignore */ } console.log('wa', uid, 'new link: switching device type to Chrome'); }
-      if (n >= 6 && code !== DisconnectReason.restartRequired) {
+      // a link that already works (registered) and drops on WhatsApp's side (500/503/408/428...): never give up,
+      // keep retrying with a growing wait (up to 5 minutes). Only a brand-new link that keeps failing stops.
+      const linked = !!state.creds?.registered && ![401, 403, 440].includes(code);
+      if (linked && n === 6) {
+        sess.error = 'واتساب لا يستجيب حالياً، النظام يعيد المحاولة تلقائياً';
+        pushState(uid);
+        console.log('wa', uid, 'still retrying after', n, 'failures, code', code);
+      }
+      if (!linked && n >= 6 && code !== DisconnectReason.restartRequired) {
         sess.status = 'failed'; sess.qr = null;
         sess.error = 'تعذّر الاتصال بالربط الحالي. اضغط "ربط واتساب" وامسح الرمز من جديد.';
         try { sock.end(); } catch { /* ignore */ }
@@ -582,7 +594,7 @@ export async function start(uid) {
         console.log('wa', uid, 'gave up after', n, 'failures');
         return;
       }
-      const wait = code === DisconnectReason.restartRequired ? 1000 : Math.min(120000, 3000 * 2 ** Math.min(n - 1, 6));
+      const wait = code === DisconnectReason.restartRequired ? 1000 : Math.min(linked ? 300000 : 120000, 3000 * 2 ** Math.min(n - 1, 7));
       setTimeout(() => { if (sessions.get(uid) === sess) { sess.status = 'reconnecting'; sessions.delete(uid); start(uid).catch(console.error); } }, wait);
     }
   });
