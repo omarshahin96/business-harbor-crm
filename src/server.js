@@ -128,7 +128,7 @@ app.get('/api/leads/:id', wrap(async (req, res) => {
   const l = await getLead(req);
   if (l.unread && l.agent_id === req.user.id) { await q('UPDATE leads SET unread=0 WHERE id=$1', [l.id]); l.unread = 0; emitLead(l); }
   const [messages, tasks, activity] = await Promise.all([
-    all('SELECT id,dir,body,by_user,created_at,pinned,edited_at,media,mtype,(wa_raw IS NOT NULL) AS lazy FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
+    all('SELECT id,dir,body,by_user,created_at,pinned,edited_at,media,mtype,quote,react,(wa_raw IS NOT NULL) AS lazy FROM messages WHERE lead_id=$1 ORDER BY created_at, id', [l.id]),
     all('SELECT * FROM tasks WHERE lead_id=$1 ORDER BY done, due_at', [l.id]),
     all('SELECT * FROM activity WHERE lead_id=$1 ORDER BY id DESC LIMIT 200', [l.id]),
   ]);

@@ -87,19 +87,21 @@ function stopRec(send, redraw, l) {
 // a file WhatsApp could not give back: say so instead of an empty player
 function mediaGone(el) {
   const w = document.createElement('div'); w.className = 'mgone';
-  w.innerHTML = `${ico('x', 's')}<span>تعذّر تحميل الملف من واتساب. يتطلب أن يكون هاتف المندوب متصلاً ولا يزال الملف عليه.</span> <a href="#">إعادة المحاولة</a>`;
+  w.innerHTML = `${ico('x', 's')}<span>${tr('تعذّر تحميل الملف من واتساب. يتطلب أن يكون هاتف المندوب متصلاً ولا يزال الملف عليه.')}</span> <a href="#">${tr('إعادة المحاولة')}</a>`;
   const src = el.getAttribute('src');
-  w.querySelector('a').onclick = (e) => { e.preventDefault(); const a = document.createElement('audio'); a.className = 'maud'; a.controls = true; a.preload = 'metadata'; a.onerror = () => mediaGone(a); a.src = src + (src.includes('?') ? '&' : '?') + 'r=' + Date.now(); w.replaceWith(a); };
+  const tag = el.tagName.toLowerCase(), cls = el.className;
+  w.querySelector('a').onclick = (e) => { e.preventDefault(); const a = document.createElement(tag); a.className = cls; if (tag !== 'img') { a.controls = true; a.preload = 'metadata'; } a.onerror = () => mediaGone(a); a.src = src + (src.includes('?') ? '&' : '?') + 'r=' + Date.now(); w.replaceWith(a); };
   el.replaceWith(w);
 }
 function mediaHTML(m) {
   const u = `/api/media/${m.id}`, cap = String(m.body || '').replace(/^\[[^\]]+\]\s*/, '').trim();
   const c = cap ? `<div class="mcap" dir="auto">${esc(cap)}</div>` : '';
   if (m.mtype === 'image') return `<a href="${u}" target="_blank" rel="noopener"><img class="mimg" src="${u}" alt="صورة" loading="lazy" onerror="mediaGone(this)"></a>${c}`;
-  if (m.mtype === 'sticker') return `<img class="mstk" src="${u}" alt="ملصق" loading="lazy">`;
-  if (m.mtype === 'video') return `<video class="mimg" src="${u}" controls preload="metadata"></video>${c}`;
+  if (m.mtype === 'sticker') return `<img class="mstk" src="${u}" alt="ملصق" loading="lazy" onerror="mediaGone(this)">`;
+  if (m.mtype === 'video') return `<video class="mimg" src="${u}" controls preload="metadata" onerror="mediaGone(this)"></video>${c}`;
   if (m.mtype === 'audio') return `<audio class="maud" src="${u}" controls preload="metadata" onerror="mediaGone(this)"></audio>`;
-  return `<a class="mdoc" href="${u}?dl=1">${ico('link', 's')}<span dir="auto">${esc(cap || 'ملف')}</span></a>`;
+  const [fn, ...cp] = (cap || 'ملف').split('\n'), ext = (/\.([a-z0-9]{1,5})$/i.exec(fn)?.[1] || '').toUpperCase();
+  return `<a class="mdoc" href="${u}?dl=1" target="_blank" rel="noopener">${ico('dl', 's')}<span><span dir="auto" class="mdn">${esc(fn)}</span>${ext ? `<span class="xs muted">${esc(ext)} · ${tr('اضغط للتنزيل')}</span>` : `<span class="xs muted">${tr('اضغط للتنزيل')}</span>`}</span></a>${cp.length ? `<div class="mcap" dir="auto">${esc(cp.join('\n'))}</div>` : ''}`;
 }
 
 // ---------- the panel ----------
@@ -179,10 +181,24 @@ function noteHTML(m) {
   return `<div class="note${m.pinned ? ' pin' : ''}"><div class="nh">${avatar(m.by_user ? uName(m.by_user) : 'النظام', m.by_user || 0, 'sm')}<b>${m.by_user ? esc(uName(m.by_user)) : 'النظام'}</b><span>${dt(m.created_at)}${m.edited_at ? ' · تم التعديل' : ''}</span>${m.pinned ? `<span class="tag warn">${ico('pin', 's')}مثبّتة</span>` : ''}
 <span class="acts"><button data-npin="${m.id}" title="${m.pinned ? 'إلغاء التثبيت' : 'تثبيت في الأعلى'}">${ico('pin', 's')}</button>${mine ? `<button data-nedit2="${m.id}" title="تعديل">${ico('edit', 's')}</button><button data-ndel="${m.id}" title="حذف">${ico('trash', 's')}</button>` : ''}</span></div><div class="bx" dir="auto">${fmtNote(m.body)}</div></div>`;
 }
+// locations and contacts as cards, everything else as text with clickable links
+function richBody(body) {
+  const t = String(body || '');
+  let x = /^\[(موقع|موقع مباشر)\] ?(.*)\n(https:\/\/maps\.google\.com\/\?q=[-\d.,]+)$/s.exec(t);
+  if (x) return `<a class="mcard" href="${x[3]}" target="_blank" rel="noopener noreferrer"><span class="mci">📍</span><span><b>${tr(x[1] === 'موقع' ? 'موقع' : 'موقع مباشر')}</b>${x[2] ? `<span class="sm" dir="auto">${esc(x[2])}</span>` : ''}<span class="sm mlink">${tr('فتح في الخرائط')}</span></span></a>`;
+  x = /^\[جهة اتصال\] (.*)$/s.exec(t);
+  if (x) return x[1].split('\n').map((c) => { const ph = /(\+?\d[\d\s()-]{6,})/.exec(c)?.[1]; const d = ph ? ph.replace(/\D/g, '') : ''; const nm = ph ? c.replace(ph, '').replace(/\s*\/\s*$/, '').trim() : c;
+    return `<div class="mcard"><span class="mci">👤</span><span><b dir="auto">${esc(nm || tr('جهة اتصال'))}</b>${d ? `<bdi class="sm" dir="ltr">+${esc(d)}</bdi><span class="sm"><a class="mlink" href="https://wa.me/${d}" target="_blank" rel="noopener noreferrer">${tr('مراسلة على واتساب')}</a> · <a class="mlink" data-copy="+${d}">${tr('نسخ الرقم')}</a></span>` : ''}</span></div>`; }).join('');
+  if (/^\[(تصويت|مناسبة)\] /.test(t)) { const [h, ...rest] = t.split('\n'); return `<div class="mcard col"><b dir="auto">📊 ${esc(h.replace(/^\[[^\]]+\] /, ''))}</b>${rest.map((o) => `<span class="sm" dir="auto">${esc(o)}</span>`).join('')}</div>`; }
+  if (t === '[حذف المرسل هذه الرسالة]') return `<span class="mdel">🚫 ${tr('حذف المرسل هذه الرسالة')}</span>`;
+  return linkify(t);
+}
 function msgHTML(m) {
   if (m.dir === 'nt') return noteHTML(m);
   if (m.dir === 'sys') return `<div class="msg sys" dir="auto">${linkify(m.body)}<time>${dt(m.created_at)}</time></div>`;
-  return `<div class="msg ${m.dir}${m.media || m.lazy ? ' hasm' : ''}" dir="auto">${m.media || m.lazy ? mediaHTML(m) : linkify(m.body)}<time>${hm(T(m.created_at))}${m.dir === 'out' && m.by_user ? ' · ' + esc(uName(m.by_user)) : ''}</time></div>`;
+  const q = m.quote ? `<div class="mq" dir="auto">${esc(String(m.quote).replace(/\n/g, ' ').slice(0, 160))}</div>` : '';
+  const rc = m.react ? `<span class="mrc">${esc(m.react)}</span>` : '';
+  return `<div class="msg ${m.dir}${m.media || m.lazy ? ' hasm' : ''}${m.react ? ' hasr' : ''}" dir="auto">${q}${m.media || m.lazy ? mediaHTML(m) : richBody(m.body)}${rc}<time>${hm(T(m.created_at))}${m.dir === 'out' && m.by_user ? ' · ' + esc(uName(m.by_user)) : ''}</time></div>`;
 }
 function evtHTML(a) {
   if (a.text.startsWith('اتصال:')) { const no = a.text.includes('لم يردّ') || a.text.includes('مردش'); return `<div class="callc${no ? ' no' : ''}"><span class="ic">${ico('phone', 's')}</span><div><b>${esc(a.text.replace('اتصال: ', ''))}</b><div class="xs muted">${a.user_id ? esc(uName(a.user_id)) + ' · ' : ''}${dt(a.created_at)}</div></div></div>`; }
@@ -420,3 +436,4 @@ ${S.fields.filter((f) => ['select', 'text', 'number', 'money', 'date'].includes(
   };
   $('nlF').onsubmit = (e) => { e.preventDefault(); send(false); };
 }
+document.addEventListener('click', (e) => { const a = e.target.closest('.msg [data-copy]'); if (a) { e.preventDefault(); copy(a.dataset.copy); } });

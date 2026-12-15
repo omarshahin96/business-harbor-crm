@@ -30,21 +30,60 @@ const pushState = (uid) => emit('wa', publicState(uid), (u) => u.role === 'admin
 export const status = (uid) => publicState(uid);
 export const allStatus = (uids) => uids.map(publicState);
 
+const unwrap = (msg = {}) => {
+  let x = msg;
+  for (let i = 0; i < 4; i++) {
+    const n = x.ephemeralMessage?.message || x.viewOnceMessage?.message || x.viewOnceMessageV2?.message || x.viewOnceMessageV2Extension?.message
+      || x.documentWithCaptionMessage?.message || x.editedMessage?.message;
+    if (!n) break; x = n;
+  }
+  return x;
+};
+const mapUrl = (l) => `https://maps.google.com/?q=${Number(l.degreesLatitude).toFixed(6)},${Number(l.degreesLongitude).toFixed(6)}`;
+const vcardOf = (c) => {
+  const v = String(c?.vcard || '');
+  const tels = [...v.matchAll(/TEL[^:\n]*?(?:waid=(\d+))?[^:\n]*:([+\d\s()-]+)/gi)].map((t) => (t[1] ? '+' + t[1] : t[2].trim())).filter(Boolean);
+  return `${c?.displayName || (/FN:(.+)/.exec(v)?.[1] || '').trim() || 'جهة اتصال'}${tels.length ? ' ' + [...new Set(tels)].join(' / ') : ''}`;
+};
+// every kind of message WhatsApp Web shows, as text the CRM can store, search and show
 function textOf(m) {
-  const msg = m.message || {};
-  const inner = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message || msg.documentWithCaptionMessage?.message || msg;
+  const inner = unwrap(m.message || {});
   if (inner.conversation) return inner.conversation;
   if (inner.extendedTextMessage?.text) return inner.extendedTextMessage.text;
   if (inner.imageMessage) return '[صورة] ' + (inner.imageMessage.caption || '');
-  if (inner.videoMessage) return '[فيديو] ' + (inner.videoMessage.caption || '');
+  if (inner.videoMessage || inner.ptvMessage) return '[فيديو] ' + ((inner.videoMessage || inner.ptvMessage).caption || '');
   if (inner.audioMessage) return '[رسالة صوتية]';
-  if (inner.documentMessage) return '[ملف] ' + (inner.documentMessage.fileName || inner.documentMessage.caption || '');
+  if (inner.documentMessage) return '[ملف] ' + (inner.documentMessage.fileName || inner.documentMessage.title || '') + (inner.documentMessage.caption ? '\n' + inner.documentMessage.caption : '');
   if (inner.stickerMessage) return '[ملصق]';
-  if (inner.locationMessage) return '[موقع]';
-  if (inner.contactMessage || inner.contactsArrayMessage) return '[جهة اتصال]';
+  if (inner.locationMessage) { const l = inner.locationMessage; return `[موقع] ${[l.name, l.address].filter(Boolean).join(' — ')}\n${mapUrl(l)}`; }
+  if (inner.liveLocationMessage) return `[موقع مباشر] ${inner.liveLocationMessage.caption || ''}\n${mapUrl(inner.liveLocationMessage)}`;
+  if (inner.contactMessage) return '[جهة اتصال] ' + vcardOf(inner.contactMessage);
+  if (inner.contactsArrayMessage) return '[جهة اتصال] ' + (inner.contactsArrayMessage.contacts || []).map(vcardOf).join('\n');
+  const poll = inner.pollCreationMessage || inner.pollCreationMessageV2 || inner.pollCreationMessageV3 || inner.pollCreationMessageV4;
+  if (poll) return `[تصويت] ${poll.name || ''}\n${(poll.options || []).map((o) => '• ' + o.optionName).join('\n')}`;
+  if (inner.eventMessage) return `[مناسبة] ${inner.eventMessage.name || ''}${inner.eventMessage.description ? '\n' + inner.eventMessage.description : ''}`;
   if (inner.buttonsResponseMessage) return inner.buttonsResponseMessage.selectedDisplayText || '[ردّ]';
   if (inner.listResponseMessage) return inner.listResponseMessage.title || '[ردّ]';
-  return null; // reactions, protocol messages, etc.
+  if (inner.templateButtonReplyMessage) return inner.templateButtonReplyMessage.selectedDisplayText || '[ردّ]';
+  if (inner.interactiveResponseMessage) return inner.interactiveResponseMessage.body?.text || '[ردّ]';
+  const tpl = inner.templateMessage?.hydratedTemplate || inner.templateMessage?.hydratedFourRowTemplate;
+  if (tpl) return [tpl.hydratedTitleText, tpl.hydratedContentText, tpl.hydratedFooterText].filter(Boolean).join('\n') || '[رسالة]';
+  if (inner.buttonsMessage) return inner.buttonsMessage.contentText || '[رسالة]';
+  if (inner.listMessage) return [inner.listMessage.title, inner.listMessage.description].filter(Boolean).join('\n') || '[رسالة]';
+  if (inner.interactiveMessage) return inner.interactiveMessage.body?.text || '[رسالة]';
+  if (inner.groupInviteMessage) return `[دعوة لمجموعة] ${inner.groupInviteMessage.groupName || ''}`;
+  if (inner.productMessage) { const p = inner.productMessage.product || {}; return `[منتج] ${p.title || ''}${p.url ? '\n' + p.url : ''}`; }
+  if (inner.orderMessage) return `[طلب] ${inner.orderMessage.message || ''}`;
+  if (inner.call || inner.bcallMessage) return '[مكالمة]';
+  return null; // reactions, edits and deletions are handled separately
+}
+// the message this one replies to, as a short line
+function quoteOf(m) {
+  const inner = unwrap(m.message || {});
+  const ci = Object.values(inner).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
+  if (!ci?.quotedMessage) return null;
+  const t = textOf({ message: ci.quotedMessage });
+  return t ? t.slice(0, 300) : null;
 }
 
 // ---------- media (images, voice notes, videos, files, stickers) saved so the CRM shows them like WhatsApp Web
@@ -53,9 +92,8 @@ export const PIC_DIR = path.join(DATA_DIR, 'pics');
 const MEDIA_MAX = 16 * 1024 * 1024;
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'application/pdf': 'pdf' };
 function mediaOf(m) {
-  const msg = m.message || {};
-  const inner = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg.viewOnceMessageV2?.message || msg.documentWithCaptionMessage?.message || msg;
-  for (const [k, t] of [['imageMessage', 'image'], ['videoMessage', 'video'], ['audioMessage', 'audio'], ['documentMessage', 'doc'], ['stickerMessage', 'sticker']]) {
+  const inner = unwrap(m.message || {});
+  for (const [k, t] of [['imageMessage', 'image'], ['videoMessage', 'video'], ['ptvMessage', 'video'], ['audioMessage', 'audio'], ['documentMessage', 'doc'], ['stickerMessage', 'sticker']]) {
     const x = inner[k];
     if (x) {
       const mime = String(x.mimetype || '').split(';')[0];
@@ -79,7 +117,7 @@ async function saveMedia(uid, sock, m) {
       // (the library's own retry never fires: it reads error.status, but its errors carry output.statusCode)
       const st = e?.output?.statusCode || e?.status;
       if (!(st >= 400) || !sock.updateMediaMessage) throw e;
-      const fresh = await Promise.race([sock.updateMediaMessage(md.inner), new Promise((_, rej) => setTimeout(() => rej(new Error('phone did not re-upload')), 30000))]);
+      const fresh = await Promise.race([sock.updateMediaMessage(md.inner), new Promise((_, rej) => setTimeout(() => rej(new Error('phone did not re-upload')), 60000))]);
       buf = await dl(fresh);
       console.log('wa media reuploaded', md.type);
     }
@@ -94,6 +132,23 @@ async function saveMedia(uid, sock, m) {
 // old chats: keep a small reference to each voice note / image instead of downloading thousands up front;
 // the file is fetched from WhatsApp the first time someone opens it in the CRM
 const rawOf = (m) => { const md = mediaOf(m); if (!md) return null; const r = JSON.stringify({ key: m.key, message: md.inner.message }, BufferJSON.replacer); return r.length < 60000 ? r : null; };
+// old files are fetched in the background one at a time, so opening a chat finds them ready
+const mediaQ = new Set(); let mediaBusy = false;
+function queueMedia(id) {
+  mediaQ.add(id);
+  if (mediaBusy) return;
+  mediaBusy = true;
+  (async () => {
+    while (mediaQ.size) {
+      const ids = [...mediaQ].sort((a, b) => b - a); const id = ids[0]; mediaQ.delete(id);
+      const row = await one('SELECT id, lead_id, media, mtype, wa_raw, wa_user FROM messages WHERE id=$1', [id]).catch(() => null);
+      if (!row || row.media || !row.wa_raw) continue;
+      const r = await fetchMedia(row).catch(() => null);
+      if (r) { const l = await one('SELECT id, agent_id FROM leads WHERE id=$1', [row.lead_id]); if (l) emitLead(l); }
+      await new Promise((res) => setTimeout(res, 400));
+    }
+  })().finally(() => { mediaBusy = false; });
+}
 const mediaFailed = new Map(); // message id -> time of the last failed download
 export async function fetchMedia(row) {
   const s = sessions.get(row.wa_user);
@@ -176,8 +231,25 @@ function phoneFromMsg(m) {
 async function handleMessage(uid, sock, m, type = 'notify') {
   const jid = m.key?.remoteJid;
   if (!jid || isJidGroup(jid) || isJidBroadcast(jid) || isJidNewsletter(jid) || isJidStatusBroadcast(jid)) return;
+  // a reaction, an edit or a deletion changes a message we already have
+  const raw0 = unwrap(m.message || {});
+  if (raw0.reactionMessage?.key?.id) {
+    const r = raw0.reactionMessage;
+    const row = await one('UPDATE messages SET react=$3 WHERE wa_user=$1 AND wa_id=$2 RETURNING lead_id', [uid, r.key.id, r.text || null]);
+    if (row) emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [row.lead_id]));
+    return;
+  }
+  const pm = raw0.protocolMessage || m.message?.editedMessage?.message?.protocolMessage;
+  if (pm?.key?.id) {
+    let row = null;
+    if (pm.editedMessage) { const t = textOf({ message: pm.editedMessage }); if (t) row = await one('UPDATE messages SET body=$3, edited_at=now() WHERE wa_user=$1 AND wa_id=$2 RETURNING lead_id', [uid, pm.key.id, t]); }
+    else if (pm.type === 0 || pm.type === 'REVOKE') row = await one(`UPDATE messages SET body='[حذف المرسل هذه الرسالة]', media=NULL, wa_raw=NULL, mtype=NULL WHERE wa_user=$1 AND wa_id=$2 RETURNING lead_id`, [uid, pm.key.id]);
+    if (row) emitLead(await one('SELECT id, agent_id FROM leads WHERE id=$1', [row.lead_id]));
+    return;
+  }
   const body = textOf(m);
   if (body == null) return;
+  const quote = quoteOf(m);
   const fromMe = !!m.key.fromMe;
   const phone = await phoneOf(sock, m.key);
   if (jid.endsWith('@lid') && !fromMe) {
@@ -210,8 +282,9 @@ async function handleMessage(uid, sock, m, type = 'notify') {
     console.log('wa new lead', lead.id, phone ? 'pn' : 'lid');
   }
   const med = type === 'notify' ? await saveMedia(uid, sock, m) : null;
-  await q('INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at,media,mtype) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING',
-    [lead.id, fromMe ? 'out' : 'in', body, m.key.id, uid, ts, med?.media || null, med?.mtype || null]);
+  const lazyRaw = !med && type === 'notify' ? rawOf(m) : null; // download failed now: keep the reference, retried on open
+  await q('INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at,media,mtype,quote,wa_raw) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING',
+    [lead.id, fromMe ? 'out' : 'in', body, m.key.id, uid, ts, med?.media || null, med?.mtype || (lazyRaw ? mediaOf(m)?.type : null), quote, lazyRaw]);
   if (fromMe) {
     await q(`UPDATE leads SET last_msg_at=$2,last_msg_text=$3,last_msg_dir='out',last_out_at=$2,unread=0,sla_notified=false,
       wa_jid=$4,wa_user=$5,
@@ -397,12 +470,12 @@ export async function ingestHistory(uid, { chats = [], contacts = [], messages =
     const ts = new Date((Number(m.messageTimestamp) || 0) * 1000);
     if (!+ts) continue;
     const raw = rawOf(m), mt = raw ? mediaOf(m).type : null;
-    const r = await one(`INSERT INTO wa_hist(uid,jid,wa_id,from_me,body,ts,mtype,raw) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-      ON CONFLICT (uid, wa_id) DO UPDATE SET raw=COALESCE(wa_hist.raw, EXCLUDED.raw), mtype=COALESCE(wa_hist.mtype, EXCLUDED.mtype) RETURNING (xmax = 0) AS ins`,
-    [uid, jid, m.key.id, !!m.key.fromMe, body, ts, mt, raw]);
+    const r = await one(`INSERT INTO wa_hist(uid,jid,wa_id,from_me,body,ts,mtype,raw,quote) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON CONFLICT (uid, wa_id) DO UPDATE SET raw=COALESCE(wa_hist.raw, EXCLUDED.raw), mtype=COALESCE(wa_hist.mtype, EXCLUDED.mtype), quote=COALESCE(wa_hist.quote, EXCLUDED.quote) RETURNING (xmax = 0) AS ins`,
+    [uid, jid, m.key.id, !!m.key.fromMe, body, ts, mt, raw, quoteOf(m)]);
     if (r?.ins) saved++;
     // the same message already sits in a lead's chat without its file: give it the reference
-    if (raw) for (const x of await all('UPDATE messages SET wa_raw=$3, mtype=COALESCE(mtype,$4) WHERE wa_id=$1 AND wa_user=$2 AND media IS NULL AND wa_raw IS NULL RETURNING lead_id', [m.key.id, uid, raw, mt])) mediaLeads.add(x.lead_id);
+    if (raw) for (const x of await all('UPDATE messages SET wa_raw=$3, mtype=COALESCE(mtype,$4) WHERE wa_id=$1 AND wa_user=$2 AND media IS NULL AND wa_raw IS NULL RETURNING id, lead_id', [m.key.id, uid, raw, mt])) { mediaLeads.add(x.lead_id); queueMedia(x.id); }
   }
   for (const [jid, t] of touched) {
     const last = await one('SELECT body, from_me, ts, (SELECT count(*) FROM wa_hist WHERE uid=$1 AND jid=$2)::int n FROM wa_hist WHERE uid=$1 AND jid=$2 ORDER BY ts DESC LIMIT 1', [uid, jid]);
@@ -444,8 +517,9 @@ async function autoLinkHistory(uid) {
 }
 
 async function moveHistory(uid, jid, leadId) {
-  await q(`INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at,mtype,wa_raw)
-    SELECT $3, CASE WHEN from_me THEN 'out' ELSE 'in' END, body, wa_id, uid, ts, mtype, raw FROM wa_hist WHERE uid=$1 AND jid=$2 ON CONFLICT DO NOTHING`, [uid, jid, leadId]);
+  const added = await all(`INSERT INTO messages(lead_id,dir,body,wa_id,wa_user,created_at,mtype,wa_raw,quote)
+    SELECT $3, CASE WHEN from_me THEN 'out' ELSE 'in' END, body, wa_id, uid, ts, mtype, raw, quote FROM wa_hist WHERE uid=$1 AND jid=$2 ON CONFLICT DO NOTHING RETURNING id, (wa_raw IS NOT NULL) AS lazy`, [uid, jid, leadId]);
+  for (const x of added) if (x.lazy) queueMedia(x.id);
   await q('UPDATE wa_chats SET lead_id=$3 WHERE uid=$1 AND jid=$2', [uid, jid, leadId]);
   // keep the lead's "last message" in step, without raising unread counts for old messages
   await q(`UPDATE leads l SET last_msg_at=m.created_at, last_msg_text=left(m.body,300), last_msg_dir=m.dir,
@@ -746,7 +820,7 @@ export function bootAll() {
 
 export const isOpen = (uid) => sessions.get(uid)?.status === 'open';
 export const acceptPhone = (jid, phone) => attachPhone(jid, phone);
-export const __test = { attachPhone, enrich, phoneFromMsg, mediaOf, profileOf };
+export const __test = { attachPhone, enrich, phoneFromMsg, mediaOf, profileOf, textOf, quoteOf };
 
 // refresh a lead's photo / About / username on demand
 export async function refreshProfile(lead) {
