@@ -188,7 +188,21 @@ function dialog(html, wide) { $('dlg').className = 'dlg' + (wide ? ' w' : ''); $
 function closeDialog() { $('modal').classList.remove('open'); $('dlg').innerHTML = ''; }
 const dHead = (title, sub) => `<div class="dh"><div><h3>${title}</h3>${sub ? `<p>${sub}</p>` : ''}</div><button class="x" data-close aria-label="إغلاق">×</button></div>`;
 function bindClose(root = $('dlg')) { root.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeDialog)); }
-function keepFocus(fn) {
+// A voice note or video that is playing (or paused part-way) survives a repaint: live updates redraw the chat,
+// and without this the new <audio> starts over from 0. The old element is put back in place of its copy within
+// the same task, so the browser never pauses it.
+function keepMedia(fn) {
+  const live = [...document.querySelectorAll('audio[src],video[src]')].filter((m) => !m.paused || m.currentTime > 0);
+  fn();
+  for (const old of live) {
+    if (old.isConnected) continue;
+    const src = old.getAttribute('src');
+    const neu = [...document.querySelectorAll(old.tagName.toLowerCase() + '[src]')].find((m) => m.getAttribute('src') === src);
+    if (neu) neu.replaceWith(old);
+  }
+}
+function keepFocus(fn0) {
+  const fn = () => keepMedia(fn0);
   const ae = document.activeElement, id = ae && ae.id, val = ae && 'value' in ae ? ae.value : null;
   let s0 = null, s1 = null; try { s0 = ae.selectionStart; s1 = ae.selectionEnd; } catch {}
   fn();

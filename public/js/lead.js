@@ -105,7 +105,8 @@ function mediaHTML(m) {
 }
 
 // ---------- the panel ----------
-function drawLead() {
+function drawLead() { keepMedia(drawLead0); }
+function drawLead0() {
   const l = LD, k = kind(l.stage), el = $('lp');
   const i = navList.indexOf(l.id), nx = nextStage(l);
   const os = openStages(), ci = os.findIndex((s) => s.id === l.stage);
