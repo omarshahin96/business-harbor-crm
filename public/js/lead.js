@@ -134,7 +134,7 @@ ${l.escalated && !isClosed(l) ? `<div class="escbar">${ico('flag', 's')}<b>3 م�
 <div class="lpb"><div class="lpd">${detailsHTML(l)}</div>
 <div class="lpm"><div class="tabs" role="tablist">${[['all', 'كل النشاط'], ['wa', 'واتساب'], ['notes', `الملاحظات${notes.length ? ` <span class="tag">${notes.length}</span>` : ''}`], ['tasks', `المهام${openT.length ? ` <span class="tag ${openT.some((t) => tState(false, t.due_at) === 'over') ? 'bad' : 'pri'}">${openT.length}</span>` : ''}`], ['log', 'السجل']].map(([kk, n]) => `<button role="tab" data-lt="${kk}" aria-selected="${lpTab === kk}">${n}</button>`).join('')}</div>
 ${tabBody(l, 'l')}</div></div>`;
-  bindLead(el, l);
+  bindLead(el, l); bindLeadDeals(el, l);
 }
 const MSYNC = new Set();
 function mediaSync(l) {
@@ -161,7 +161,7 @@ function detailsHTML(l) {
   };
   const ans = Object.entries(l.answers || {});
   const journey = [['دخل', l.created_at], ['أول تواصل', l.reached?.contacted], ...S.stages.filter((s) => s.id !== 'new').map((s) => [s.n, l.reached?.[s.id]])].filter((x) => x[1]);
-  return `<div class="sec"><h4>البيانات</h4><div class="fl">
+  return `${leadDealsHTML(l)}<div class="sec"><h4>البيانات</h4><div class="fl">
 <span>الاسم</span><input data-lf="name" value="${esc(l.name)}" dir="auto">
 <span>الرقم</span><input data-lf="phone" dir="ltr" value="${esc(l.phone || '')}" placeholder="${l.pn_hidden ? 'مخفي من واتساب، اكتبه يدوياً' : '—'}">
 <span>البريد الإلكتروني</span><input data-lf="email" dir="ltr" type="email" value="${esc(l.email || '')}" placeholder="—">

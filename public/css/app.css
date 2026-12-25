@@ -635,7 +635,7 @@ ol.steps .i{vertical-align:-3px;color:var(--pri)}
   .fl input,.fl select,.fl textarea{font-size:16px!important}
   /* bottom bar: the 4 daily pages + More */
   nav.side{padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
-  nav.side a[data-v=reports],nav.side a[data-v=integrations],nav.side a[data-v=settings]{display:none}
+  nav.side a[data-v=deals],nav.side a[data-v=reports],nav.side a[data-v=integrations],nav.side a[data-v=settings]{display:none}
   nav.side a.more{display:flex}
   nav.side a .lbl{display:block!important;font-size:10.5px;line-height:1.2;white-space:nowrap}
   nav.side a{padding:7px 2px 5px;border-radius:10px}
@@ -750,3 +750,12 @@ ol.steps .i{vertical-align:-3px;color:var(--pri)}
 .roi td.n,.roi th.n{text-align:end;white-space:nowrap}
 .roi .best{color:var(--ok,#16a34a);font-weight:700}.roi .worst{color:var(--bad,#dc2626);font-weight:700}
 .roi tfoot td{font-weight:700;border-top:2px solid var(--line)}
+
+/* deal board */
+.kc.dc .r1{display:flex;gap:8px;align-items:baseline}.kc.dc .r1 b{flex:1;min-width:0;overflow-wrap:anywhere}
+.kc.dc .val{font-weight:700;color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+.kc.dc .r2{font-size:12.5px;color:var(--mut);margin-top:3px}.kc.dc .r3{display:flex;gap:6px;align-items:center;margin-top:8px}
+.kc.dc .due{display:inline-flex;gap:3px;align-items:center;font-size:12px;color:var(--mut)}.kc.dc .due.late{color:var(--bad,#dc2626);font-weight:600}
+.ldeal{display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:9px;background:var(--s2);border-inline-start:3px solid var(--c);margin-bottom:6px;cursor:pointer;color:inherit}
+.ldeal:hover{filter:brightness(.97)}.ldeal>span:first-child{flex:1;min-width:0;display:grid}.ldeal small{color:var(--mut);font-size:11.5px}.ldeal .val{font-weight:700;white-space:nowrap}
+.mform .ro{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink)}

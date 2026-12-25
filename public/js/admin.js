@@ -59,7 +59,9 @@ V.settings = () => {
   if (setTab === 'hooks' && HOOKS == null) api('/api/hooks').then((r) => { HOOKS = r; if (view === 'settings') render(); }).catch(() => (HOOKS = { hooks: [], events: {} }));
   return `<div class="page"><div class="ph"><div><h2>الإعدادات</h2></div></div><div class="set"><div class="snav" role="tablist">${STABS.map(([k, n, ic]) => `<button role="tab" data-st2="${k}" aria-selected="${setTab === k}">${ico(ic, 's')}${n}</button>`).join('')}</div><div>${SP[setTab]()}</div></div></div>`;
 };
+{ const _st = SP.stages; SP.stages = () => _st() + '<div style="height:14px"></div>' + dealStagesCard(); }
 B.settings = (v) => {
+  if (setTab === 'stages') bindDealStages(v);
   v.querySelectorAll('[data-st2]').forEach((b) => (b.onclick = () => { setTab = b.dataset.st2; NEWKEY = null; history.replaceState(null, '', '#settings?tab=' + setTab); render(); }));
   const on = (id, ev, fn) => { const e = $(id); if (e) e[ev] = fn; };
   // distribution

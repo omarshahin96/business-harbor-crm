@@ -58,14 +58,14 @@ async function installApp() {
 function openSheet() {
   const sh = $('sheet'), it = (id, icon, label, sub = '') => `<button class="si" data-si="${id}">${ico(icon)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
   sh.innerHTML = `<div class="sgrab"></div><div class="shd"><span class="av">${esc((ME.name || '?').slice(0, 1))}</span><div><b>${esc(ME.name)}</b><small>${isAdmin() ? 'مدير' : 'مندوب'}</small></div></div>
-${isAdmin() ? it('reports', 'chart', 'التقارير') : ''}${it('integrations', 'plug', 'التكاملات', 'ربط واتساب')}${isAdmin() ? it('settings', 'gear', 'الإعدادات') : ''}
+${it('deals', 'money', 'الصفقات')}${isAdmin() ? it('reports', 'chart', 'التقارير') : ''}${it('integrations', 'plug', 'التكاملات', 'ربط واتساب')}${isAdmin() ? it('settings', 'gear', 'الإعدادات') : ''}
 <hr>${it('push', 'bell', 'تفعيل الإشعارات', PUSH_ON ? 'مفعّلة على هذا الجهاز' : 'تنبيه بكل عميل ورسالة جديدة')}
 ${STANDALONE ? '' : it('install', 'dl', 'تثبيت التطبيق', 'أيقونة على الشاشة الرئيسية')}
 ${it('lang', 'chat', LANG === 'en' ? 'العربية' : 'English')}${it('pw', 'user', 'كلمة المرور')}${it('out', 'out', 'تسجيل الخروج')}`;
   sh.classList.add('open'); $('scrim').classList.add('sheet-on');
   sh.querySelectorAll('[data-si]').forEach((b) => b.onclick = () => {
     const k = b.dataset.si; closeSheet();
-    if (['reports', 'integrations', 'settings'].includes(k)) location.hash = k;
+    if (['deals', 'reports', 'integrations', 'settings'].includes(k)) location.hash = k;
     else if (k === 'push') enablePush();
     else if (k === 'install') installApp();
     else if (k === 'lang') $('langB').click();

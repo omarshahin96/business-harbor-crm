@@ -116,9 +116,65 @@ app.get('/api/bootstrap', wrap(async (req, res) => {
   const where = req.user.role === 'admin' ? '' : 'WHERE l.agent_id=$1';
   const leads = await all(`${leadSummarySQL} ${where} ORDER BY COALESCE(l.last_msg_at,l.created_at) DESC LIMIT 5000`, req.user.role === 'admin' ? [] : [req.user.id]);
   const notifs = await all('SELECT * FROM notifs WHERE to_user=$1 ORDER BY id DESC LIMIT 50', [req.user.id]);
-  res.json({ me: { ...pubUser(req.user), prefs: req.user.prefs || {} }, users: users.map(pubUser), settings: publicSettings(s), leads, notifs, base: baseUrl(req) });
+  const deals = await dealsFor(req.user);
+  res.json({ deals, me: { ...pubUser(req.user), prefs: req.user.prefs || {} }, users: users.map(pubUser), settings: publicSettings(s), leads, notifs, base: baseUrl(req) });
 }));
 app.get('/api/events', (req, res) => addClient(res, { id: req.user.id, role: req.user.role }));
+
+// ---------- deals: a separate board, each deal tied to one lead ----------
+const DEAL_SQL = `SELECT d.*, to_char(d.expected_at, 'YYYY-MM-DD') AS expected_at, l.name AS lead_name, l.phone AS lead_phone, l.agent_id AS lead_agent, l.wa_pic, l.stage AS lead_stage FROM deals d JOIN leads l ON l.id=d.lead_id`;
+const dealsFor = (u) => u.role === 'admin' ? all(`${DEAL_SQL} ORDER BY d.updated_at DESC LIMIT 5000`)
+  : all(`${DEAL_SQL} WHERE d.agent_id=$1 OR l.agent_id=$1 ORDER BY d.updated_at DESC LIMIT 5000`, [u.id]);
+async function getDeal(req) {
+  const d = await one(`${DEAL_SQL} WHERE d.id=$1`, [req.params.id]);
+  if (!d || (req.user.role !== 'admin' && d.agent_id !== req.user.id && d.lead_agent !== req.user.id)) throw Object.assign(new Error('الصفقة غير موجودة'), { status: 404 });
+  return d;
+}
+const emitDeal = (d, del = false) => emit('deal', del ? { id: d.id, deleted: true } : d, (u) => u.role === 'admin' || u.id === d.agent_id || u.id === d.lead_agent);
+async function dealStage(stage) {
+  const st = (await getSettings()).dealStages || [];
+  const x = st.find((s) => s.id === stage) || st[0];
+  if (!x) throw Object.assign(new Error('لا توجد مراحل للصفقات'), { status: 400 });
+  return x;
+}
+app.get('/api/deals', wrap(async (req, res) => res.json(await dealsFor(req.user))));
+app.post('/api/deals', wrap(async (req, res) => {
+  const b = req.body || {};
+  req.params.id = b.lead_id; const l = await getLead(req);
+  const title = String(b.title || '').trim() || l.name || 'صفقة';
+  const st = await dealStage(b.stage);
+  const agent = req.user.role === 'admin' && b.agent_id ? +b.agent_id : (l.agent_id || req.user.id);
+  const r = await one(`INSERT INTO deals(lead_id,title,value,stage,agent_id,expected_at,notes,created_by,closed_at,won_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [l.id, title, Number(b.value) || 0, st.id, agent, b.expected_at || null, String(b.notes || ''), req.user.id,
+    st.k !== 'open' ? new Date() : null, st.k === 'won' ? new Date() : null]);
+  await log(l.id, `صفقة جديدة: ${title}${Number(b.value) ? ' · ' + Number(b.value).toLocaleString('en-US') : ''}`, req.user.id);
+  const d = await one(`${DEAL_SQL} WHERE d.id=$1`, [r.id]); emitDeal(d); emitLead({ id: l.id, agent_id: l.agent_id });
+  res.json(d);
+}));
+app.patch('/api/deals/:id', wrap(async (req, res) => {
+  const d = await getDeal(req), b = req.body || {};
+  const set = [], vals = [d.id];
+  const put = (col, v) => { vals.push(v); set.push(`${col}=$${vals.length}`); };
+  if (b.title !== undefined) put('title', String(b.title).trim() || d.title);
+  if (b.value !== undefined) put('value', Number(b.value) || 0);
+  if (b.expected_at !== undefined) put('expected_at', b.expected_at || null);
+  if (b.notes !== undefined) put('notes', String(b.notes));
+  if (b.agent_id !== undefined && req.user.role === 'admin') put('agent_id', b.agent_id ? +b.agent_id : null);
+  if (b.stage !== undefined && b.stage !== d.stage) {
+    const st = await dealStage(b.stage);
+    put('stage', st.id); put('closed_at', st.k !== 'open' ? new Date() : null); put('won_at', st.k === 'won' ? (d.won_at || new Date()) : null);
+    await log(d.lead_id, `الصفقة «${d.title}»: ${st.n}`, req.user.id);
+  }
+  if (set.length) await q(`UPDATE deals SET ${set.join(',')}, updated_at=now() WHERE id=$1`, vals);
+  const n = await one(`${DEAL_SQL} WHERE d.id=$1`, [d.id]); emitDeal(n);
+  res.json(n);
+}));
+app.delete('/api/deals/:id', wrap(async (req, res) => {
+  const d = await getDeal(req);
+  await q('DELETE FROM deals WHERE id=$1', [d.id]);
+  await log(d.lead_id, `حُذفت الصفقة «${d.title}»`, req.user.id);
+  emitDeal(d, true); res.json({ ok: true });
+}));
 
 // ---------- leads ----------
 app.get('/api/leads', wrap(async (req, res) => {
@@ -482,7 +538,7 @@ app.delete('/api/brand', admin, wrap(async (req, res) => {
   emit('settings', {}, () => true); res.json({ ok: true });
 }));
 app.put('/api/settings', admin, wrap(async (req, res) => {
-  const allowed = ['stages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate', 'lostReasons', 'junkReasons', 'dedupe', 'views', 'card'];
+  const allowed = ['stages', 'dealStages', 'tags', 'method', 'sla', 'routes', 'fields', 'waAutoCreate', 'lostReasons', 'junkReasons', 'dedupe', 'views', 'card'];
   for (const k of allowed) if (req.body[k] !== undefined) await setSetting(k, req.body[k]);
   emit('settings', {}, () => true);
   res.json(publicSettings(await getSettings()));

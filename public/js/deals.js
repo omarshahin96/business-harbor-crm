@@ -1,0 +1,125 @@
+// ---------- the deal board: its own stages, each deal tied to one lead ----------
+let DEALS = [];
+const DV = { q: '', agent: '' };
+const DST = () => S.dealStages || [];
+const dKind = (id) => DST().find((s) => s.id === id)?.k || 'open';
+const dStName = (id) => DST().find((s) => s.id === id)?.n || id;
+const dColor = (id) => { const k = dKind(id); if (k === 'won') return '#16824b'; if (k === 'lost') return '#c2410c'; const os = DST().filter((s) => (s.k || 'open') === 'open'); const pal = ['#3b5bdb', '#0b7285', '#7048e8', '#e67700', '#c2255c', '#2b8a3e', '#5f3dc4']; return pal[Math.max(0, os.findIndex((s) => s.id === id)) % pal.length]; };
+const normD = (d) => ({ ...d, value: Number(d.value) || 0 });
+function setDeal(d) {
+  const i = DEALS.findIndex((x) => x.id === d.id);
+  if (d.deleted) { if (i >= 0) DEALS.splice(i, 1); }
+  else if (i >= 0) DEALS[i] = normD(d); else DEALS.unshift(normD(d));
+}
+function dealsBase() {
+  const q = DV.q.trim().toLowerCase();
+  return DEALS.filter((d) => (!DV.agent || String(d.agent_id) === DV.agent) && (!q || `${d.title} ${d.lead_name || ''} ${d.lead_phone || ''}`.toLowerCase().includes(q)));
+}
+function dealCard(d) {
+  const late = d.expected_at && dKind(d.stage) === 'open' && T(d.expected_at + 'T23:59:59') < Date.now();
+  return `<div class="kc dc" draggable="true" data-did="${d.id}">
+<div class="r1"><b dir="auto">${esc(d.title)}</b>${d.value ? `<span class="val">${money(d.value)}</span>` : ''}</div>
+<div class="r2"><span dir="auto">${esc(d.lead_name || '—')}</span></div>
+<div class="r3">${avatar(uName(d.agent_id), d.agent_id, 'sm')}<span class="sm muted">${esc(uName(d.agent_id))}</span><span class="grow"></span>${d.expected_at ? `<span class="due ${late ? 'late' : ''}" title="تاريخ الإغلاق المتوقع">${ico('cal', 's')}${dShort(T(d.expected_at + 'T12:00:00'))}</span>` : ''}</div></div>`;
+}
+V.deals = () => {
+  const L = dealsBase(), open = L.filter((d) => dKind(d.stage) === 'open');
+  const sum = (a) => a.reduce((t, d) => t + d.value, 0);
+  const won = L.filter((d) => dKind(d.stage) === 'won');
+  const col = (s) => {
+    const c = L.filter((d) => d.stage === s.id);
+    return `<div class="col${(s.k || 'open') !== 'open' ? ' closed' : ''}" data-dst="${esc(s.id)}" style="--c:${dColor(s.id)}"><div class="ch"><div class="t"><b>${esc(s.n)}</b><span class="n">${c.length}</span><button class="add" data-dadd="${esc(s.id)}" title="صفقة جديدة في هذه المرحلة">${ico('plus', 's')}</button></div>
+<div class="sla">${sum(c) ? money(sum(c)) : '&nbsp;'}</div></div>
+<div class="cards">${c.map(dealCard).join('') || '<p class="empty" style="padding:16px 4px">لا يوجد</p>'}</div></div>`;
+  };
+  return `<div class="page wide"><div class="ph"><div><h2>الصفقات</h2><p>${open.length} صفقة مفتوحة${sum(open) ? ` · ${money(sum(open))} قيمة مفتوحة` : ''}${won.length ? ` · ${won.length} مغلقة بنجاح (${money(sum(won))})` : ''}</p></div>
+<div class="act"><button class="btn pri" id="dNew">${ico('plus', 's')}صفقة جديدة</button></div></div>
+<div class="tb"><div class="srch">${ico('search', 's')}<input id="dQ" value="${esc(DV.q)}" placeholder="ابحث في الصفقات بالعنوان أو اسم العميل"></div>
+${isAdmin() ? `<select id="dAg">${opt(agents().map((a) => [a.id, a.name]), DV.agent, 'كل المندوبين')}</select>` : ''}
+${isAdmin() ? `<a class="btn sm ghost" href="#settings?tab=stages">${ico('gear', 's')}مراحل الصفقات</a>` : ''}</div>
+<div class="board" role="region" aria-label="لوحة الصفقات" tabindex="0"><div class="cols">${DST().map(col).join('')}</div></div></div>`;
+};
+B.deals = (v) => {
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+  on('dNew', () => dealDialog({ stage: DST()[0]?.id }));
+  v.querySelectorAll('[data-dadd]').forEach((b) => (b.onclick = () => dealDialog({ stage: b.dataset.dadd })));
+  const q = $('dQ'); if (q) q.oninput = () => { DV.q = q.value; keepFocus(render); };
+  const ag = $('dAg'); if (ag) ag.onchange = () => { DV.agent = ag.value; render(); };
+  v.querySelectorAll('.dc').forEach((c) => {
+    c.onclick = () => dealDialog(DEALS.find((d) => d.id === +c.dataset.did));
+    c.ondragstart = (e) => { e.dataTransfer.setData('text', 'd' + c.dataset.did); c.classList.add('dragging'); };
+    c.ondragend = () => c.classList.remove('dragging');
+  });
+  v.querySelectorAll('[data-dst]').forEach((c) => {
+    c.ondragover = (e) => { e.preventDefault(); c.classList.add('drop'); };
+    c.ondragleave = () => c.classList.remove('drop');
+    c.ondrop = (e) => { e.preventDefault(); c.classList.remove('drop'); const id = +String(e.dataTransfer.getData('text')).replace(/^d/, ''); const d = DEALS.find((x) => x.id === id); if (d) moveDeal(d, c.dataset.dst); };
+  });
+};
+async function moveDeal(d, stage) {
+  if (d.stage === stage) return;
+  const old = d.stage; d.stage = stage; render();
+  const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body: { stage } }), `نُقلت إلى ${dStName(stage)}`);
+  if (r) setDeal(r); else d.stage = old;
+  render();
+}
+
+// new or existing deal; for a new one from the board, pick the lead first
+function dealDialog(d0) {
+  const d = d0 || {}, isNew = !d.id;
+  const leadOpts = isNew && !d.lead_id ? LEADS.slice(0, 3000).map((l) => `<option value="${esc(l.name)}${l.phone ? ' · +' + esc(l.phone) : ''} #${l.id}"></option>`).join('') : '';
+  const lead = d.lead_id ? LEADS.find((l) => l.id === d.lead_id) : null;
+  dialog(`${dHead(isNew ? 'صفقة جديدة' : 'الصفقة', isNew ? '' : esc(d.lead_name || ''))}<div class="db"><form id="dF" class="mform">
+${isNew && !d.lead_id ? `<label>العميل<input id="dLead" list="dLeadL" dir="auto" placeholder="ابحث بالاسم أو الرقم" autocomplete="off" required><datalist id="dLeadL">${leadOpts}</datalist></label>`
+    : `<label>العميل<span class="ro row">${lav(lead || { name: d.lead_name })}<a data-dl="${d.lead_id}" dir="auto">${esc(lead?.name || d.lead_name || '')}</a></span></label>`}
+<label>عنوان الصفقة<input id="dT" dir="auto" value="${esc(d.title || '')}" placeholder="${esc(lead?.name || 'مثال: تأسيس شركة في الرياض')}"></label>
+<div class="g2"><label>القيمة<input id="dVal" type="number" min="0" value="${d.value || ''}" placeholder="0"></label>
+<label>المرحلة<select id="dSt">${opt(DST().map((s) => [s.id, s.n]), d.stage || DST()[0]?.id)}</select></label>
+${isAdmin() ? `<label>المسؤول<select id="dAgt">${opt(agents().map((a) => [a.id, a.name]), d.agent_id || lead?.agent_id || '', 'مندوب العميل')}</select></label>` : ''}
+<label>تاريخ الإغلاق المتوقع<input id="dExp" type="date" value="${esc((d.expected_at || '').slice(0, 10))}"></label></div>
+<label>ملاحظات<textarea id="dN" dir="auto" rows="3" placeholder="—">${esc(d.notes || '')}</textarea></label>
+</form></div>
+<div class="df"><button class="btn pri" id="dSave">${isNew ? 'إنشاء الصفقة' : 'حفظ'}</button>${!isNew ? `<button class="btn" data-dl="${d.lead_id}">${ico('user', 's')}بطاقة العميل</button><span class="grow"></span><button class="btn danger" id="dDel">${ico('trash', 's')}حذف</button>` : '<button class="btn" data-close>إلغاء</button>'}</div>`);
+  bindClose();
+  $('dlg').querySelectorAll('[data-dl]').forEach((a) => (a.onclick = () => { closeDialog(); openLead(+a.dataset.dl, []); }));
+  $('dSave').onclick = async () => {
+    let lead_id = d.lead_id;
+    if (!lead_id) { const m = /#(\d+)$/.exec($('dLead').value.trim()); lead_id = m && +m[1]; if (!lead_id) return toast('اختر العميل من القائمة', true); }
+    const body = { title: $('dT').value.trim(), value: +$('dVal').value || 0, stage: $('dSt').value, expected_at: $('dExp').value || null, notes: $('dN').value };
+    if ($('dAgt')) body.agent_id = $('dAgt').value || null;
+    const r = await tryApi(() => isNew ? api('/api/deals', { method: 'POST', body: { ...body, lead_id } }) : api('/api/deals/' + d.id, { method: 'PATCH', body }), isNew ? 'تم إنشاء الصفقة' : 'تم الحفظ');
+    if (r) { setDeal(r); closeDialog(); render(); if (LD && LD.id === r.lead_id) drawLead(); }
+  };
+  const del = $('dDel');
+  if (del) del.onclick = async () => {
+    if (!del.dataset.c) { del.dataset.c = 1; del.textContent = 'اضغط مرة أخرى للحذف'; return; }
+    const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'DELETE' }), 'تم حذف الصفقة');
+    if (r) { setDeal({ id: d.id, deleted: true }); closeDialog(); render(); if (LD && LD.id === d.lead_id) drawLead(); }
+  };
+}
+
+// the lead card's "Deals" box
+function leadDealsHTML(l) {
+  const ds = DEALS.filter((d) => d.lead_id === l.id);
+  return `<div class="sec"><h4>الصفقات${ds.length ? ` <span class="tag">${ds.length}</span>` : ''}<a class="act xs" id="lpDealAdd">${ico('plus', 's')}صفقة جديدة</a></h4>
+${ds.map((d) => `<a class="ldeal" data-ldeal="${d.id}" style="--c:${dColor(d.stage)}"><span dir="auto"><b>${esc(d.title)}</b><small>${esc(dStName(d.stage))}${d.expected_at ? ' · ' + dShort(T(d.expected_at + 'T12:00:00')) : ''}</small></span>${d.value ? `<span class="val">${money(d.value)}</span>` : ''}</a>`).join('') || '<p class="sm faint" style="margin:0">لا توجد صفقات لهذا العميل</p>'}</div>`;
+}
+function bindLeadDeals(el, l) {
+  const a = el.querySelector('#lpDealAdd'); if (a) a.onclick = () => dealDialog({ lead_id: l.id, lead_name: l.name, stage: DST()[0]?.id, agent_id: l.agent_id });
+  el.querySelectorAll('[data-ldeal]').forEach((x) => (x.onclick = () => dealDialog(DEALS.find((d) => d.id === +x.dataset.ldeal))));
+}
+
+// settings: the deal stages (rename, reorder, add, delete); the won / lost ones stay last
+function dealStagesCard() {
+  const st = DST();
+  return scard('مراحل الصفقات', 'مراحل لوحة الصفقات، منفصلة عن مراحل العملاء. المرحلتان الأخيرتان (نجاح / خسارة) تُغلقان الصفقة.', `${st.map((s, i) => `<div class="srow"><i class="dot" style="background:${dColor(s.id)}"></i><input data-dsn="${i}" value="${esc(s.n)}" aria-label="الاسم"><input data-dse="${i}" value="${esc(s.en || '')}" placeholder="الاسم بالإنجليزية" dir="ltr" aria-label="بالإنجليزية"><span>${(s.k || 'open') !== 'open' ? `<span class="tag ${s.k === 'won' ? 'good' : 'bad'}">${s.k === 'won' ? 'نجاح' : 'خسارة'}</span>` : `<span class="row" style="gap:2px">${i > 0 ? `<button class="btn xs ghost" data-dsm="${i}" data-dir="-1" title="للأعلى">▲</button>` : ''}${(st[i + 1]?.k || 'open') === 'open' && st[i + 1] ? `<button class="btn xs ghost" data-dsm="${i}" data-dir="1" title="للأسفل">▼</button>` : ''}</span>`}</span><span>${(s.k || 'open') === 'open' && st.filter((x) => (x.k || 'open') === 'open').length > 1 ? `<button class="btn xs danger" data-dsd="${i}">${ico('trash', 's')}</button>` : ''}</span></div>`).join('')}
+<form id="dsAdd" class="row" style="margin-top:10px"><input id="dsAddN" placeholder="اسم مرحلة جديدة" required><button class="btn">${ico('plus', 's')}إضافة</button></form>`);
+}
+function bindDealStages(v) {
+  const save = (st) => saveSettings({ dealStages: st });
+  const sup = (a, key) => v.querySelectorAll(`[data-${a}]`).forEach((c) => (c.onchange = () => { const st = structuredClone(DST()); const i = +c.getAttribute('data-' + a); st[i][key] = c.value.trim() || (key === 'n' ? st[i].n : ''); save(st); }));
+  sup('dsn', 'n'); sup('dse', 'en');
+  v.querySelectorAll('[data-dsm]').forEach((b) => (b.onclick = () => { const st = structuredClone(DST()); const i = +b.dataset.dsm, j = i + +b.dataset.dir; [st[i], st[j]] = [st[j], st[i]]; save(st); }));
+  v.querySelectorAll('[data-dsd]').forEach((b) => (b.onclick = () => { const st = structuredClone(DST()); const [x] = st.splice(+b.dataset.dsd, 1); if (DEALS.some((d) => d.stage === x.id)) return toast('انقل الصفقات من هذه المرحلة أولاً', true); save(st); }));
+  const f = $('dsAdd'); if (f) f.onsubmit = (e) => { e.preventDefault(); const st = structuredClone(DST()); const i = st.findIndex((s) => s.k && s.k !== 'open'); st.splice(i < 0 ? st.length : i, 0, { id: 'd' + Date.now().toString(36), n: $('dsAddN').value.trim(), k: 'open' }); save(st); };
+}

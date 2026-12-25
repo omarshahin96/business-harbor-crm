@@ -23,6 +23,13 @@ export const DEFAULT_SETTINGS = {
     { id: 'lost', en: 'Lost', n: 'عميل لم يكمل', sla: 'سبب إلزامي', k: 'lost' },
     { id: 'junk', en: 'Junk', n: 'عميل غير صالح', sla: 'سبب إلزامي', k: 'junk' },
   ],
+  // the deal board: its own stages, separate from the lead stages. The last two (won / lost) close a deal.
+  dealStages: [
+    { id: 'dnew', en: 'New deal', n: 'صفقة جديدة', k: 'open' },
+    { id: 'dwork', en: 'In progress', n: 'قيد التنفيذ', k: 'open' },
+    { id: 'dwon', en: 'Won', n: 'تم الإغلاق', k: 'won' },
+    { id: 'dlost', en: 'Lost', n: 'خسارة', k: 'lost' },
+  ],
   lostReasons: ['لم يرد بعد المتابعة', 'غير مهتم', 'السعر', 'ليس الآن', 'غير مؤهل للترخيص', 'اختار جهة أخرى'],
   junkReasons: ['رقم خاطئ', 'مكرر', 'رسائل مزعجة', 'يبحث عن عمل', 'خدمة لا نقدمها'],
   tags: ['Round 2', 'لاحقاً', 'No-show', 'BD/PR', 'VIP'],
@@ -89,6 +96,10 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS close_reason text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS first_agent int;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS reached jsonb NOT NULL DEFAULT '{}';
+    CREATE TABLE IF NOT EXISTS deals(id serial PRIMARY KEY, lead_id int NOT NULL REFERENCES leads(id) ON DELETE CASCADE, title text NOT NULL,
+      value numeric NOT NULL DEFAULT 0, stage text NOT NULL, agent_id int REFERENCES users(id) ON DELETE SET NULL, expected_at date, notes text NOT NULL DEFAULT '',
+      created_by int, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz, won_at timestamptz);
+    CREATE INDEX IF NOT EXISTS deals_lead ON deals(lead_id);
     CREATE TABLE IF NOT EXISTS meta_events(id serial PRIMARY KEY, lead_id int REFERENCES leads(id) ON DELETE CASCADE, event text NOT NULL,
       ok boolean, matched boolean, error text, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(lead_id, event));
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS closed_at timestamptz;

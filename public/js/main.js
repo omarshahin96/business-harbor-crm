@@ -1,5 +1,5 @@
 // App shell: data loading, live updates, routing, top bar (search, bell), render loop
-const TT = { dash: 'لوحة التحكم', leads: 'العملاء', inbox: 'المحادثات', tasks: 'المهام', reports: 'التقارير', settings: 'الإعدادات', integrations: 'التكاملات' };
+const TT = { dash: 'لوحة التحكم', leads: 'العملاء', deals: 'الصفقات', inbox: 'المحادثات', tasks: 'المهام', reports: 'التقارير', settings: 'الإعدادات', integrations: 'التكاملات' };
 const ADMIN_ONLY = ['reports', 'settings'];
 const normL = (l) => ({ ...l, value: Number(l.value) || 0, attempts: l.attempts || 0, reached: l.reached || {}, tags: l.tags || [], cf: l.cf || {} });
 let es = null, rT = null;
@@ -58,10 +58,11 @@ $('topNew').onclick = () => newLeadForm();
 async function refresh() {
   const b = await api('/api/bootstrap');
   ME = b.me; PREFS = b.me.prefs || {};
-  if (ME.must_change && !$('modal').dataset.lock) setTimeout(() => pwDialog(true), 300); BASE = b.base || location.origin; USERS = b.users; S = b.settings; LEADS = b.leads.map(normL); NOTIFS = b.notifs;
+  if (ME.must_change && !$('modal').dataset.lock) setTimeout(() => pwDialog(true), 300); BASE = b.base || location.origin; USERS = b.users; S = b.settings; LEADS = b.leads.map(normL); DEALS = (b.deals || []).map(normD); NOTIFS = b.notifs;
   S.lostReasons = S.lostReasons || []; S.junkReasons = S.junkReasons || []; S.fields = S.fields || []; S.tags = S.tags || []; S.routes = S.routes || [];
   FCACHE = null;
   if (LANG === 'en') S.stages.forEach((x) => { if (x.en) DICT[normKey(x.n)] = x.en; });
+  if (LANG === 'en') (S.dealStages || []).forEach((x) => { if (x.en) DICT[normKey(x.n)] = x.en; });
   if (LANG === 'en') (S.fields || []).forEach((x) => { if (x.en) DICT[normKey(x.n)] = x.en; });
   if (PREFS.lang && PREFS.lang !== LANG) { LS.set('lang', PREFS.lang); location.reload(); }
   [TASKS, WA] = await Promise.all([api('/api/tasks'), api('/api/wa').catch(() => [])]);
@@ -81,6 +82,7 @@ function live() {
   es.addEventListener('notifs-read', (e) => { const { ids } = JSON.parse(e.data); NOTIFS.forEach((n) => { if (ids.includes(n.id)) n.read = true; }); renderTop(); });
   es.addEventListener('notif', (e) => { const n = JSON.parse(e.data); NOTIFS.unshift(n); renderTop(); toast(n.text); notifyBrowser('مرسى الأعمال CRM', n.text, n.lead_id); });
   es.addEventListener('msg', (e) => { const d = JSON.parse(e.data); if (openId !== d.lead && !(view === 'inbox' && IB.cur === d.lead)) toast(`رسالة من ${d.name}: ${d.text}`); notifyBrowser(d.name, d.text, d.lead); });
+  es.addEventListener('deal', (e) => { const d = JSON.parse(e.data); setDeal(d); if (view === 'deals') keepFocus(render); if (LD && (LD.id === d.lead_id || d.deleted)) keepFocus(drawLead); });
   es.addEventListener('wa', (e) => setWA(JSON.parse(e.data)));
   es.addEventListener('wahist', (e) => { const d = JSON.parse(e.data); clearTimeout(live._wh); live._wh = setTimeout(() => { delete WAH[d.uid]; if (view === 'integrations') render(); }, 1500); });
   es.addEventListener('settings', () => refresh().catch(() => {}));
