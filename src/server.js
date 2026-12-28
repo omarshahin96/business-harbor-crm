@@ -89,7 +89,7 @@ async function getLead(req) {
   if (!l || !canSee(req.user, l)) throw Object.assign(new Error('العميل غير موجود'), { status: 404 });
   return l;
 }
-const publicSettings = (s) => { const { brandLogo, brandMark, brandIcon, vapid, meta: _m, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
+const publicSettings = (s) => { const { brandLogo, brandMark, brandIcon, vapid, meta: _m, prAccess: _pa, prConf: _pc, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
 
 // ---------- brand logo (public: the login screen needs it) ----------
 const sendImg = (key) => wrap(async (req, res) => {
@@ -117,9 +117,64 @@ app.get('/api/bootstrap', wrap(async (req, res) => {
   const leads = await all(`${leadSummarySQL} ${where} ORDER BY COALESCE(l.last_msg_at,l.created_at) DESC LIMIT 5000`, req.user.role === 'admin' ? [] : [req.user.id]);
   const notifs = await all('SELECT * FROM notifs WHERE to_user=$1 ORDER BY id DESC LIMIT 50', [req.user.id]);
   const deals = await dealsFor(req.user);
-  res.json({ deals, me: { ...pubUser(req.user), prefs: req.user.prefs || {} }, users: users.map(pubUser), settings: publicSettings(s), leads, notifs, base: baseUrl(req) });
+  res.json({ deals, me: { ...pubUser(req.user), prefs: req.user.prefs || {}, pr: await canPR(req.user) }, users: users.map(pubUser), settings: publicSettings(s), leads, notifs, base: baseUrl(req) });
 }));
 app.get('/api/events', (req, res) => addClient(res, { id: req.user.id, role: req.user.role }));
+
+// ---------- PR workspace: private to the people in settings.prAccess (not every manager) ----------
+async function prIds() {
+  const r = await one("SELECT value FROM settings WHERE key='prAccess'");
+  if (r && Array.isArray(r.value)) return r.value.map(Number);
+  const first = await one("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1");
+  const ids = first ? [first.id] : [];
+  await setSetting('prAccess', ids);
+  return ids;
+}
+const canPR = async (u) => (await prIds()).includes(u.id);
+const prOnly = (req, res, next) => canPR(req.user).then((ok) => (ok ? next() : res.status(404).json({ error: 'غير موجود' })), next);
+const PR_KINDS = ['contact', 'event', 'assoc'];
+const prEmit = async (type, data) => { const ids = await prIds(); emit(type, data, (u) => ids.includes(u.id)); };
+const prClean = (d) => { const o = {}; for (const [k, v] of Object.entries(d || {})) if (/^[a-z_]{1,30}$/.test(k)) o[k] = v == null ? '' : String(v).slice(0, 5000); return o; };
+app.get('/api/pr', prOnly, wrap(async (req, res) => {
+  const ids = await prIds();
+  res.json({ items: await all('SELECT * FROM pr_items ORDER BY id'), access: ids, conf: (await getSettings()).prConf || {} });
+}));
+app.post('/api/pr/items', prOnly, wrap(async (req, res) => {
+  const { kind, data } = req.body || {};
+  if (!PR_KINDS.includes(kind)) return res.status(400).json({ error: 'نوع غير معروف' });
+  const r = await one('INSERT INTO pr_items(kind,data,created_by) VALUES($1,$2,$3) RETURNING *', [kind, JSON.stringify(prClean(data)), req.user.id]);
+  prEmit('pr', r); res.json(r);
+}));
+app.post('/api/pr/import', prOnly, wrap(async (req, res) => {
+  const { kind, rows } = req.body || {};
+  if (!PR_KINDS.includes(kind) || !Array.isArray(rows)) return res.status(400).json({ error: 'بيانات غير صالحة' });
+  let n = 0;
+  for (const d of rows.slice(0, 3000)) { await q('INSERT INTO pr_items(kind,data,created_by) VALUES($1,$2,$3)', [kind, JSON.stringify(prClean(d)), req.user.id]); n++; }
+  prEmit('pr', { reload: true }); res.json({ added: n });
+}));
+app.patch('/api/pr/items/:id', prOnly, wrap(async (req, res) => {
+  const r = await one(`UPDATE pr_items SET data = data || $2::jsonb, updated_at=now() WHERE id=$1 RETURNING *`, [req.params.id, JSON.stringify(prClean(req.body?.data))]);
+  if (!r) return res.status(404).json({ error: 'غير موجود' });
+  prEmit('pr', r); res.json(r);
+}));
+app.delete('/api/pr/items/:id', prOnly, wrap(async (req, res) => {
+  await q('DELETE FROM pr_items WHERE id=$1', [req.params.id]);
+  prEmit('pr', { id: +req.params.id, deleted: true }); res.json({ ok: true });
+}));
+// who can open it: only a manager who already has access changes the list, and cannot remove themselves
+app.put('/api/pr/access', prOnly, wrap(async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'للمدير فقط' });
+  const ids = [...new Set((req.body?.ids || []).map(Number).filter(Number.isInteger))];
+  if (!ids.includes(req.user.id)) ids.push(req.user.id);
+  await setSetting('prAccess', ids);
+  emit('settings', {}, () => true);
+  res.json({ access: ids });
+}));
+app.put('/api/pr/conf', prOnly, wrap(async (req, res) => {
+  const c = req.body || {};
+  const conf = { start: /^\d{4}-\d{2}-\d{2}$/.test(c.start || '') ? c.start : '', contactsTarget: Math.max(0, +c.contactsTarget || 0), meetingTargets: String(c.meetingTargets || '').slice(0, 300), results: Array.isArray(c.results) ? c.results.slice(0, 20) : undefined };
+  await setSetting('prConf', conf); prEmit('pr', { reload: true }); res.json(conf);
+}));
 
 // ---------- deals: a separate board, each deal tied to one lead ----------
 const DEAL_SQL = `SELECT d.*, to_char(d.expected_at, 'YYYY-MM-DD') AS expected_at, l.name AS lead_name, l.phone AS lead_phone, l.agent_id AS lead_agent, l.wa_pic, l.stage AS lead_stage FROM deals d JOIN leads l ON l.id=d.lead_id`;

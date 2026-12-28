@@ -1,5 +1,5 @@
 // App shell: data loading, live updates, routing, top bar (search, bell), render loop
-const TT = { dash: 'لوحة التحكم', leads: 'العملاء', deals: 'الصفقات', inbox: 'المحادثات', tasks: 'المهام', reports: 'التقارير', settings: 'الإعدادات', integrations: 'التكاملات' };
+const TT = { dash: 'لوحة التحكم', leads: 'العملاء', deals: 'الصفقات', pr: 'العلاقات العامة', inbox: 'المحادثات', tasks: 'المهام', reports: 'التقارير', settings: 'الإعدادات', integrations: 'التكاملات' };
 const ADMIN_ONLY = ['reports', 'settings'];
 const normL = (l) => ({ ...l, value: Number(l.value) || 0, attempts: l.attempts || 0, reached: l.reached || {}, tags: l.tags || [], cf: l.cf || {} });
 let es = null, rT = null;
@@ -8,6 +8,8 @@ function renderTop() {
   $('meName').textContent = ME.name; $('meAv').innerHTML = ini(ME.name); $('meAv').style.setProperty('--c', uColor(ME.id)); $('meRole').textContent = isAdmin() ? 'مدير' : 'مندوب مبيعات';
   document.querySelector('.top .me').onclick = () => pwDialog(false); document.querySelector('.top .me').title = 'حسابي وكلمة المرور';
   document.querySelectorAll('[data-admin]').forEach((a) => (a.style.display = isAdmin() ? '' : 'none'));
+  document.querySelectorAll('[data-pr]').forEach((a) => (a.hidden = !ME.pr));
+  if (!ME.pr) PR = null;
   const u = NOTIFS.filter((n) => !n.read).length;
   $('bellN').textContent = u > 99 ? '99+' : u || ''; $('bellN').style.display = u ? '' : 'none';
   $('bellP').innerHTML = `<div class="hd"><b>التنبيهات</b><span class="grow"></span>${u ? '<button class="btn xs ghost" id="readAll">تعليم الكل كمقروء</button>' : ''}</div>` + (NOTIFS.length ? NOTIFS.map((n) => `<div class="ntf${n.read ? '' : ' unr'}" data-nl="${n.lead_id || ''}" data-ni="${n.id}"><div>${fmtNote(n.text)}<small>${ago(T(n.created_at))}</small></div></div>`).join('') : '<p class="empty">لا توجد تنبيهات</p>');
@@ -83,6 +85,7 @@ function live() {
   es.addEventListener('notif', (e) => { const n = JSON.parse(e.data); NOTIFS.unshift(n); renderTop(); toast(n.text); notifyBrowser('مرسى الأعمال CRM', n.text, n.lead_id); });
   es.addEventListener('msg', (e) => { const d = JSON.parse(e.data); if (openId !== d.lead && !(view === 'inbox' && IB.cur === d.lead)) toast(`رسالة من ${d.name}: ${d.text}`); notifyBrowser(d.name, d.text, d.lead); });
   es.addEventListener('deal', (e) => { const d = JSON.parse(e.data); setDeal(d); if (view === 'deals') keepFocus(render); if (LD && (LD.id === d.lead_id || d.deleted)) keepFocus(drawLead); });
+  es.addEventListener('pr', (e) => { prSet(JSON.parse(e.data)); if (view === 'pr') keepFocus(render); });
   es.addEventListener('wa', (e) => setWA(JSON.parse(e.data)));
   es.addEventListener('wahist', (e) => { const d = JSON.parse(e.data); clearTimeout(live._wh); live._wh = setTimeout(() => { delete WAH[d.uid]; if (view === 'integrations') render(); }, 1500); });
   es.addEventListener('settings', () => refresh().catch(() => {}));

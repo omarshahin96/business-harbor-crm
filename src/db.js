@@ -100,6 +100,9 @@ export async function migrate() {
       value numeric NOT NULL DEFAULT 0, stage text NOT NULL, agent_id int REFERENCES users(id) ON DELETE SET NULL, expected_at date, notes text NOT NULL DEFAULT '',
       created_by int, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz, won_at timestamptz);
     CREATE INDEX IF NOT EXISTS deals_lead ON deals(lead_id);
+    CREATE TABLE IF NOT EXISTS pr_items(id serial PRIMARY KEY, kind text NOT NULL, data jsonb NOT NULL DEFAULT '{}', created_by int,
+      created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS pr_items_kind ON pr_items(kind);
     CREATE TABLE IF NOT EXISTS meta_events(id serial PRIMARY KEY, lead_id int REFERENCES leads(id) ON DELETE CASCADE, event text NOT NULL,
       ok boolean, matched boolean, error text, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(lead_id, event));
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS closed_at timestamptz;
