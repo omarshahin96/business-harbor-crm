@@ -89,7 +89,7 @@ async function getLead(req) {
   if (!l || !canSee(req.user, l)) throw Object.assign(new Error('العميل غير موجود'), { status: 404 });
   return l;
 }
-const publicSettings = (s) => { const { brandLogo, brandMark, brandIcon, vapid, meta: _m, prAccess: _pa, prConf: _pc, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
+const publicSettings = (s) => { const { brandLogo, brandMark, brandIcon, vapid, meta: _m, prAccess: _pa, prConf: _pc, prSheet: _ps, prSetup1: _p1, ...r } = s; return { ...r, brand: brandLogo ? { v: s.brandV || 1 } : null, fb: { ...s.fb, token: s.fb?.token ? '••••' : '', oauth: fb.oauthReady() } }; };
 
 // ---------- brand logo (public: the login screen needs it) ----------
 const sendImg = (key) => wrap(async (req, res) => {
@@ -137,7 +137,7 @@ const prEmit = async (type, data) => { const ids = await prIds(); emit(type, dat
 const prClean = (d) => { const o = {}; for (const [k, v] of Object.entries(d || {})) if (/^[a-z_]{1,30}$/.test(k)) o[k] = v == null ? '' : String(v).slice(0, 5000); return o; };
 app.get('/api/pr', prOnly, wrap(async (req, res) => {
   const ids = await prIds();
-  res.json({ items: await all('SELECT * FROM pr_items ORDER BY id'), access: ids, conf: (await getSettings()).prConf || {} });
+  const st = await getSettings(); res.json({ items: await all('SELECT * FROM pr_items ORDER BY id'), access: ids, conf: { ...(st.prConf || {}), sheet: st.prSheet || '' } });
 }));
 app.post('/api/pr/items', prOnly, wrap(async (req, res) => {
   const { kind, data } = req.body || {};
@@ -170,6 +170,77 @@ app.put('/api/pr/access', prOnly, wrap(async (req, res) => {
   emit('settings', {}, () => true);
   res.json({ access: ids });
 }));
+// pull a Google Sheet shared by link: its Leads, Events and Associations tabs, matched by column name
+const PR_COLS = {
+  contact: { name: 'Name', company: 'Company', role: 'Role / Title', persona: 'Persona', track: 'Track', priority: 'Priority', source: 'Source Event / Association', data_source: 'Data Source', channel: 'Channel',
+    phone: 'Phone / WhatsApp', email: 'Email', linkedin: 'LinkedIn URL', website: 'Website', instagram: 'Instagram', city: 'City / District', address: 'Address', service: 'Service Interest', referred_by: 'Referred By', status: 'Status',
+    first_contact: 'First Contact Date', last_contact: 'Last Contact Date', next_step: 'Next Step', followup: 'Follow-up Date', meeting: 'Meeting Date', notes: 'Notes' },
+  event: { date: 'Date', name: 'Event Name', organizer: 'Organizer / Association', location: 'Location', type: 'Type', status: 'Status', cost: 'Cost (TRY)', contacts: 'Contacts Made', followups: 'Follow-ups Done (Y/N)', notes: 'Notes' },
+  assoc: { name: 'Association', type: 'Type', relevance: 'Saudi Relevance', membership: 'Membership Status', fee: 'Membership Fee (TRY / year)', renewal: 'Renewal Date', contact: 'Key Contact', contact_info: 'Contact Phone / Email', website: 'Website', next_event: 'Next Event', notes: 'Notes' },
+};
+const PR_TABS = { contact: 'Leads', event: 'Events', assoc: 'Associations' };
+const PR_DATES = new Set(['first_contact', 'last_contact', 'followup', 'meeting', 'date', 'renewal']);
+function parseCSV(t) {
+  const rows = []; let row = [], cell = '', qt = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (qt) { if (ch === '"' && t[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') qt = false; else cell += ch; continue; }
+    if (ch === '"') qt = true; else if (ch === ',') { row.push(cell); cell = ''; } else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+function sheetDate(v) {
+  v = String(v || '').trim(); if (!v) return '';
+  let m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v); if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v); if (m) return m[0];
+  const t = Date.parse(v + ' 12:00 UTC'); return Number.isNaN(t) ? '' : new Date(t).toISOString().slice(0, 10);
+}
+const prKey = (d) => `${(d.company || '').trim().toLowerCase()}|${(d.name || '').trim().toLowerCase()}|${d.date || ''}`;
+async function prImportSheet(sheetId, by) {
+  const out = {};
+  for (const [kind, tab] of Object.entries(PR_TABS)) {
+    const r = await fetch(`https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw Object.assign(new Error(`تعذّرت قراءة الشيت (${r.status}). تأكد إنه مفتوح لأي حد معاه الرابط`), { status: 400 });
+    const rows = parseCSV(await r.text()); if (!rows.length) { out[kind] = 0; continue; }
+    const H = rows[0].map((h) => h.trim().toLowerCase()), map = {};
+    for (const [k, h] of Object.entries(PR_COLS[kind])) { const i = H.indexOf(h.toLowerCase()); if (i >= 0) map[k] = i; }
+    if (!('name' in map) && !('company' in map)) { out[kind] = 0; continue; }
+    const have = new Set((await all('SELECT data FROM pr_items WHERE kind=$1', [kind])).map((x) => prKey(x.data)));
+    let n = 0;
+    for (const row of rows.slice(1)) {
+      if (/^EX$/i.test((row[0] || '').trim())) continue;
+      const d = {}; for (const [k, i] of Object.entries(map)) { let v = (row[i] || '').trim(); if (PR_DATES.has(k)) v = sheetDate(v); if (v) d[k] = v; }
+      if (!d.name && !d.company) continue;
+      const key = prKey(d); if (have.has(key)) continue; have.add(key);
+      await q('INSERT INTO pr_items(kind,data,created_by) VALUES($1,$2,$3)', [kind, JSON.stringify(prClean(d)), by || null]); n++;
+    }
+    out[kind] = n;
+  }
+  await setSetting('prSheet', sheetId);
+  prEmit('pr', { reload: true });
+  return out;
+}
+app.post('/api/pr/import-sheet', prOnly, wrap(async (req, res) => {
+  const id = (/\/d\/([\w-]{20,})/.exec(req.body?.url || '') || [])[1] || (/^[\w-]{20,}$/.test(req.body?.url || '') ? req.body.url : '');
+  if (!id) return res.status(400).json({ error: 'رابط الشيت غير صالح' });
+  res.json(await prImportSheet(id, req.user.id));
+}));
+// one time: give Meryem (PR) access next to the manager and bring her tracker in
+async function prSetup() {
+  const done = await one("SELECT value FROM settings WHERE key='prSetup1'");
+  if (done?.value) return;
+  const ids = await prIds();
+  const m = await all("SELECT id FROM users WHERE active AND (name ILIKE '%meryem%' OR name ILIKE '%مريم%' OR email ILIKE '%meryem%')");
+  if (m.length !== 1) return console.log('pr setup: waiting for one Meryem account, found', m.length);
+  if (!ids.includes(m[0].id)) await setSetting('prAccess', [...ids, m[0].id]);
+  const n = await one("SELECT count(*)::int c FROM pr_items");
+  if (!n.c) console.log('pr setup: imported', await prImportSheet('1HvSyeEWLPVp8CgsxJQdHS8WLvBrCckiQDs86Gj7uPmc', m[0].id));
+  await setSetting('prSetup1', true);
+  emit('settings', {}, () => true);
+  console.log('pr setup: access', await prIds());
+}
+
 app.put('/api/pr/conf', prOnly, wrap(async (req, res) => {
   const c = req.body || {};
   const conf = { start: /^\d{4}-\d{2}-\d{2}$/.test(c.start || '') ? c.start : '', contactsTarget: Math.max(0, +c.contactsTarget || 0), meetingTargets: String(c.meetingTargets || '').slice(0, 300), results: Array.isArray(c.results) ? c.results.slice(0, 20) : undefined };
@@ -856,6 +927,8 @@ async function main() {
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log('CRM listening on', port));
   wa.bootAll();
+  prSetup().catch((e) => console.error('pr setup', e.message));
+  setInterval(() => prSetup().catch((e) => console.error('pr setup', e.message)), 10 * 60000);
   setInterval(() => reminders().catch(console.error), 30000);
   setInterval(() => slaCheck().catch(console.error), 60000);
   setInterval(() => fb.poll().catch(console.error), 60000);

@@ -187,6 +187,9 @@ function parseTSV(text) {
 }
 function prImportDialog() {
   dialog(`${dHead(L2('استيراد من Google Sheet', 'Import from Google Sheet'))}<div class="db" translate="no">
+<p class="sm"><b>${L2('من رابط الشيت (الأسهل)', 'From the sheet link (easiest)')}</b><br><span class="muted">${L2('يسحب Leads وEvents وAssociations مرة واحدة. الشيت لازم يكون مفتوح لأي حد معاه الرابط. الصفوف الموجودة بالفعل تُتخطى، فتقدر تسحب تاني بعد ما يتضاف جديد.', 'Pulls Leads, Events and Associations at once. The sheet must be open to anyone with the link. Rows already here are skipped, so you can pull again later.')}</span></p>
+<div class="row" style="gap:8px;margin-bottom:16px"><input id="impU" class="grow" dir="ltr" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(PR.conf?.sheet ? 'https://docs.google.com/spreadsheets/d/' + PR.conf.sheet : '')}"><button class="btn pri" id="impUGo" type="button">${L2('سحب من الرابط', 'Pull from link')}</button></div>
+<p class="sm"><b>${L2('أو انسخ والصق تبويب', 'Or copy and paste a tab')}</b></p>
 <div class="seg" style="margin-bottom:10px">${[['contact', 'Leads'], ['event', 'Events'], ['assoc', 'Associations']].map(([k, n], i) => `<button type="button" data-ik="${k}" aria-pressed="${i === 0}">${n}</button>`).join('')}</div>
 <ol class="steps sm"><li>${L2('افتح التبويب المطلوب في الشيت (Leads أو Events أو Associations).', 'Open the tab in the sheet (Leads, Events or Associations).')}</li><li>${L2('حدّد الجدول كله مع صف العناوين (Ctrl+A) وانسخه (Ctrl+C).', 'Select the whole table with the header row (Ctrl+A) and copy it (Ctrl+C).')}</li><li>${L2('ألصقه هنا. الأعمدة تُطابق بأسمائها، وصفوف EX (أمثلة) تُتجاهل.', 'Paste it here. Columns are matched by name; EX (example) rows are skipped.')}</li></ol>
 <textarea id="impT" rows="9" dir="ltr" placeholder="#\tName\tCompany\t…" style="width:100%;font-family:monospace;font-size:12px"></textarea><p class="sm muted" id="impInfo"></p></div>
@@ -213,6 +216,10 @@ function prImportDialog() {
   };
   $('impT').oninput = parse;
   $('dlg').querySelectorAll('[data-ik]').forEach((b) => (b.onclick = () => { kind = b.dataset.ik; $('dlg').querySelectorAll('[data-ik]').forEach((x) => x.setAttribute('aria-pressed', x === b)); parse(); }));
+  $('impUGo').onclick = async () => { const b = $('impUGo'); b.disabled = true; b.textContent = L2('جارٍ السحب…', 'Pulling…');
+    const r = await tryApi(() => api('/api/pr/import-sheet', { method: 'POST', body: { url: $('impU').value.trim() } }));
+    b.disabled = false; b.textContent = L2('سحب من الرابط', 'Pull from link');
+    if (r) { toast(`${L2('جهات', 'Contacts')} ${r.contact} · ${L2('فعاليات', 'Events')} ${r.event} · ${L2('جمعيات', 'Associations')} ${r.assoc}`); closeDialog(); await prLoad(); } };
   $('impGo').onclick = async () => { const r = await tryApi(() => api('/api/pr/import', { method: 'POST', body: { kind, rows: parsed } })); if (r) { toast(`${L2('تم استيراد', 'Imported')} ${r.added}`); closeDialog(); PRV.tab = kind === 'event' ? 'events' : kind === 'assoc' ? 'assoc' : 'board'; await prLoad(); } };
 }
 function prAccessDialog() {
