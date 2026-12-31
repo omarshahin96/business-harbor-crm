@@ -24,7 +24,7 @@ const SP = {
   team: () => scard('أعضاء الفريق', 'يرى المدير جميع العملاء المحتملين، ويرى مندوب المبيعات عملاءه فقط.', `<div class="tw" style="box-shadow:none"><table><thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>الصلاحية</th><th>في التوزيع</th><th class="n">الوزن</th><th>اللغة</th><th>واتساب</th><th>نشط</th><th></th></tr></thead><tbody>
 ${USERS.map((u) => { const w = WA.find((x) => x.uid === u.id); return `<tr><td><span class="row">${avatar(u.name, u.id, 'sm')}<input data-un="${u.id}" value="${esc(u.name)}" style="width:150px"></span></td><td dir="ltr" class="muted">${esc(u.email)}</td><td><select data-ur="${u.id}">${opt([['agent', 'مندوب مبيعات'], ['admin', 'مدير']], u.role)}</select></td>
 <td><input type="checkbox" data-up="${u.id}"${u.in_pool ? ' checked' : ''} aria-label="في التوزيع"></td><td class="n"><input type="number" min="1" max="10" data-uw="${u.id}" value="${u.weight || 1}" style="width:64px"></td><td><select data-ul="${u.id}">${opt([['ar', 'العربية'], ['tr', 'التركية'], ['en', 'الإنجليزية']], u.lang)}</select></td>
-<td>${w?.status === 'open' ? '<span class="tag good">متصل</span>' : '<span class="tag o">غير متصل</span>'}</td><td><input type="checkbox" data-ua="${u.id}"${u.active ? ' checked' : ''}${u.id === ME.id ? ' disabled' : ''} aria-label="نشط"></td><td><button class="btn xs" data-upw="${u.id}">${ico('key', 's')}كلمة المرور</button></td></tr>`; }).join('')}</tbody></table></div>`)
+<td>${w?.status === 'open' ? '<span class="tag good">متصل</span>' : '<span class="tag o">غير متصل</span>'}</td><td><input type="checkbox" data-ua="${u.id}"${u.active ? ' checked' : ''}${u.id === ME.id ? ' disabled' : ''} aria-label="نشط"></td><td style="white-space:nowrap"><button class="btn xs" data-upw="${u.id}">${ico('key', 's')}كلمة المرور</button> <button class="btn xs" data-utr="${u.id}">${ico('users', 's')}نقل لشخص آخر</button></td></tr>`; }).join('')}</tbody></table></div>`)
     + `<div style="height:14px"></div>` + scard('رابط دعوة', 'أنشئ رابطاً وأرسله؛ كل من يفتحه ينشئ حسابه بنفسه باسمه وبريده وكلمة مروره. اختر هل الرابط لشخص واحد أو لعدة أشخاص (مثلاً تبعته في جروب الفريق).', inviteCard())
     + `<div style="height:14px"></div>` + scard('إضافة عضو يدوياً', 'بكلمة مرور مؤقتة يغيّرها العضو عند أول دخول', `<form id="uAdd" class="row wrap"><input id="nuN" placeholder="الاسم" required><input id="nuE" type="email" dir="ltr" placeholder="email@example.com" required><input id="nuP" type="text" dir="ltr" placeholder="كلمة المرور (8 أحرف أو أكثر)" required minlength="8"><select id="nuR">${opt([['agent', 'مندوب مبيعات'], ['admin', 'مدير']], 'agent')}</select><select id="nuL">${opt([['ar', 'العربية'], ['tr', 'التركية'], ['en', 'الإنجليزية']], 'ar')}</select><button class="btn pri">${ico('plus', 's')}إضافة</button></form>`)
     + `<div style="height:14px"></div>` + scard('بيانات تجريبية', 'عملاء ومحادثات وملاحظات ومهام وهمية لتجربة النظام. لا تؤثر على العملاء الحقيقيين ويمكن حذفها بضغطة.', `<div class="row wrap"><button class="btn" id="demoAdd">${ico('plus', 's')}إضافة بيانات تجريبية</button><button class="btn danger" id="demoDel">${ico('trash', 's')}حذف البيانات التجريبية</button><button class="btn" id="cleanB">${ico('trash', 's')}تنظيف بيانات التجارب…</button></div>`)
@@ -97,6 +97,25 @@ B.settings = (v) => {
   v.querySelectorAll('[data-uw]').forEach((e) => (e.onchange = () => pu(e.dataset.uw, { weight: +e.value })));
   v.querySelectorAll('[data-ul]').forEach((e) => (e.onchange = () => pu(e.dataset.ul, { lang: e.value })));
   v.querySelectorAll('[data-ua]').forEach((e) => (e.onchange = () => pu(e.dataset.ua, { active: e.checked })));
+  v.querySelectorAll('[data-utr]').forEach((b) => (b.onclick = async () => {
+    const u = USERS.find((x) => x.id === +b.dataset.utr);
+    const c = await tryApi(() => api(`/api/users/${u.id}/transfer`)); if (!c) return;
+    const others = USERS.filter((x) => x.active && x.id !== u.id);
+    dialog(`${dHead('نقل كل حاجة من ' + esc(u.name), 'العملاء والمهام المفتوحة والصفقات وقواعد التوزيع، وكمان رقم الواتساب لو تحب')}<div class="db">
+<label class="stack" style="gap:6px"><span class="sm muted">إلى</span><select id="trTo">${opt(others.map((x) => [x.id, x.name]), '', 'اختار الشخص')}</select></label>
+<ul class="sm" style="margin:14px 0;line-height:1.9;padding-inline-start:18px"><li><b>${c.leads}</b> عميل</li><li><b>${c.tasks}</b> مهمة مفتوحة</li><li><b>${c.deals}</b> صفقة</li>${c.wa ? `<li>رقم الواتساب المربوط ومعاه <b>${c.chats}</b> محادثة</li>` : ''}</ul>
+${c.wa ? `<label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px"><input type="checkbox" id="trWa" checked> <span>انقل رقم الواتساب كمان<br><small class="muted">نفس الرقم ونفس الموبايل، من غير مسح QR جديد. الرسايل الجديدة هتروح للشخص الجديد، والمحادثات القديمة بتنتقل معاه.</small></span></label>` : `<p class="sm muted">${esc(u.name)} مش رابط رقم واتساب على النظام.</p>`}
+<label class="chk" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="trStop" checked> <span>وقّف ${esc(u.name)} عن استلام عملاء جدد<br><small class="muted">الحساب نفسه بيفضل شغال. توقفه من خانة «نشط» لو حابب.</small></span></label></div>
+<div class="df"><button class="btn pri" id="trGo" disabled>نقل</button><button class="btn" data-close>إلغاء</button></div>`);
+    bindClose();
+    $('trTo').onchange = () => { $('trGo').disabled = !$('trTo').value; $('trGo').textContent = $('trTo').value ? 'نقل إلى ' + (USERS.find((x) => x.id === +$('trTo').value)?.name || '') : 'نقل'; };
+    $('trGo').onclick = async () => {
+      const g = $('trGo'); if (!g.dataset.c) { g.dataset.c = 1; g.textContent = 'متأكد؟ اضغط مرة تانية'; return; }
+      g.disabled = true; g.textContent = 'جارٍ النقل…';
+      const r = await tryApi(() => api(`/api/users/${u.id}/transfer`, { method: 'POST', body: { to: +$('trTo').value, wa: $('trWa') ? $('trWa').checked : false, stop: $('trStop').checked } }));
+      if (r) { toast(`اتنقل ${r.leads} عميل و${r.tasks} مهمة و${r.deals} صفقة${r.wa ? ' ورقم الواتساب' : ''}`); closeDialog(); await refresh(); } else { g.disabled = false; delete g.dataset.c; g.textContent = 'نقل'; }
+    };
+  }));
   v.querySelectorAll('[data-upw]').forEach((b) => (b.onclick = () => {
     const u = USERS.find((x) => x.id === +b.dataset.upw);
     dialog(`${dHead('كلمة مرور جديدة', esc(u.name))}<form id="pwF"><div class="db"><input id="pwI" dir="ltr" minlength="8" required placeholder="8 أحرف أو أكثر"></div><div class="df"><button class="btn pri">حفظ</button><button type="button" class="btn" data-close>إلغاء</button></div></form>`);

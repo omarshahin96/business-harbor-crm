@@ -708,6 +708,25 @@ export async function logout(uid) {
   pushState(uid);
 }
 
+// hand a linked number to another user without a new QR: close it, move its saved link to the new owner, reconnect
+export const hasLink = (uid) => { try { return !!JSON.parse(fs.readFileSync(path.join(dirFor(uid), 'creds.json'), 'utf8')).registered; } catch { return false; } };
+export async function moveNumber(from, to) {
+  if (!hasLink(from)) return false;
+  if (hasLink(to)) throw Object.assign(new Error('الشخص الجديد عنده رقم واتساب مربوط بالفعل. افصله الأول أو انقل بدون الرقم'), { status: 400 });
+  const s = sessions.get(from);
+  sessions.delete(from); fails.delete(from); down.delete(from);
+  if (s?.sock) { s.status = 'disconnected'; try { s.sock.end(); } catch { /* ignore */ } }
+  await new Promise((r) => setTimeout(r, 1500));
+  const t = sessions.get(to); if (t?.sock) { try { t.sock.end(); } catch { /* ignore */ } }
+  sessions.delete(to); fails.delete(to);
+  fs.rmSync(dirFor(to), { recursive: true, force: true });
+  fs.renameSync(dirFor(from), dirFor(to));
+  sessions.set(from, { status: 'disconnected', me: null, sent: [] }); pushState(from);
+  await start(to);
+  console.log('wa number moved', from, '->', to);
+  return true;
+}
+
 // Send one message to one lead from a salesperson's number. Max 20 per minute per number.
 export async function send(uid, lead, text) {
   const s = sessions.get(uid);

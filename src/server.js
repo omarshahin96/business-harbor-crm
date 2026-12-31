@@ -678,6 +678,41 @@ app.post('/api/users', admin, wrap(async (req, res) => {
   emit('settings', {}, () => true);
   res.json(pubUser(u));
 }));
+// hand everything one person owns to another: leads, open tasks, deals, routing rules, chats and the linked WhatsApp number
+async function transferCounts(from) {
+  return one(`SELECT (SELECT count(*)::int FROM leads WHERE agent_id=$1) leads, (SELECT count(*)::int FROM tasks WHERE assignee=$1 AND NOT done) tasks,
+    (SELECT count(*)::int FROM deals WHERE agent_id=$1) deals, (SELECT count(*)::int FROM wa_chats WHERE uid=$1) chats`, [from]);
+}
+app.get('/api/users/:id/transfer', admin, wrap(async (req, res) => {
+  const from = +req.params.id;
+  res.json({ ...(await transferCounts(from)), wa: wa.hasLink(from), wa_open: wa.isOpen(from) });
+}));
+app.post('/api/users/:id/transfer', admin, wrap(async (req, res) => {
+  const from = +req.params.id, to = +req.body?.to, withWa = req.body?.wa !== false, stopFrom = !!req.body?.stop;
+  const A = await one('SELECT * FROM users WHERE id=$1', [from]), Bu = await one('SELECT * FROM users WHERE id=$1 AND active', [to]);
+  if (!A || !Bu || from === to) return res.status(400).json({ error: 'اختار شخصين مختلفين' });
+  const n = await transferCounts(from);
+  let moved = false;
+  if (withWa && wa.hasLink(from)) moved = await wa.moveNumber(from, to);
+  await q('UPDATE leads SET agent_id=$2 WHERE agent_id=$1', [from, to]);
+  await q('UPDATE tasks SET assignee=$2 WHERE assignee=$1 AND NOT done', [from, to]);
+  await q('UPDATE deals SET agent_id=$2, updated_at=now() WHERE agent_id=$1', [from, to]);
+  if (moved) {
+    await q('UPDATE leads SET wa_user=$2 WHERE wa_user=$1', [from, to]);
+    await q('UPDATE messages SET wa_user=$2 WHERE wa_user=$1', [from, to]);
+    await q('DELETE FROM wa_chats WHERE uid=$1', [to]); await q('UPDATE wa_chats SET uid=$2 WHERE uid=$1', [from, to]);
+    await q('DELETE FROM wa_hist WHERE uid=$1', [to]); await q('UPDATE wa_hist SET uid=$2 WHERE uid=$1', [from, to]);
+  }
+  const st = await getSettings();
+  if ((st.routes || []).some((r) => (r.a || []).includes(from))) await setSetting('routes', st.routes.map((r) => ({ ...r, a: [...new Set((r.a || []).map((x) => (x === from ? to : x)))] })));
+  if (A.in_pool) await q('UPDATE users SET in_pool=true, weight=GREATEST(weight,$2) WHERE id=$1', [to, A.weight || 1]);
+  if (stopFrom) await q('UPDATE users SET in_pool=false WHERE id=$1', [from]);
+  await log(null, `نقل من ${A.name} إلى ${Bu.name}: ${n.leads} عميل، ${n.tasks} مهمة، ${n.deals} صفقة${moved ? '، ورقم واتساب' : ''}`, req.user.id).catch(() => {});
+  await notify(to, 'assign', `${A.name} → ${Bu.name}: اتنقل لك ${n.leads} عميل و${n.tasks} مهمة${moved ? ' ورقم واتساب' : ''}`).catch(() => {});
+  emit('settings', {}, () => true);
+  res.json({ ...n, wa: moved });
+}));
+
 app.patch('/api/users/:id', wrap(async (req, res) => {
   const id = +req.params.id;
   if (req.user.role !== 'admin' && id !== req.user.id) return res.status(403).json({ error: 'للمدير فقط' });
