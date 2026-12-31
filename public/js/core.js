@@ -188,8 +188,10 @@ function condLabel(c, F) {
 const searchLeads = (L, q) => { q = String(q || '').trim().toLowerCase(); if (!q) return L; const qd = q.replace(/\D/g, ''); return L.filter((l) => (l.name || '').toLowerCase().includes(q) || (l.email || '').toLowerCase().includes(q) || (qd.length > 2 && (l.phone || '').includes(qd)) || (l.campaign || '').toLowerCase().includes(q)); };
 
 // ---------- shared small renderers ----------
-function dialog(html, wide) { $('dlg').className = 'dlg' + (wide ? ' w' : ''); $('dlg').innerHTML = html; $('modal').classList.add('open'); const f = $('dlg').querySelector('input:not([type=hidden]),textarea,select'); if (f) setTimeout(() => f.focus(), 30); }
-function closeDialog() { $('modal').classList.remove('open'); $('dlg').innerHTML = ''; }
+function dialog(html, wide) { DLG_AFTER = null; $('dlg').className = 'dlg' + (wide ? ' w' : ''); $('dlg').innerHTML = html; $('modal').classList.add('open'); const f = $('dlg').querySelector('input:not([type=hidden]),textarea,select'); if (f) setTimeout(() => f.focus(), 30); }
+// DLG_AFTER: something to show once this dialog is closed (set after dialog(); opening another dialog drops it)
+let DLG_AFTER = null;
+function closeDialog() { $('modal').classList.remove('open'); $('dlg').innerHTML = ''; const f = DLG_AFTER; DLG_AFTER = null; if (f) setTimeout(f, 0); }
 const dHead = (title, sub) => `<div class="dh"><div><h3>${title}</h3>${sub ? `<p>${sub}</p>` : ''}</div><button class="x" data-close aria-label="إغلاق">×</button></div>`;
 function bindClose(root = $('dlg')) { root.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeDialog)); }
 // A voice note or video that is playing (or paused part-way) survives a repaint: live updates redraw the chat,

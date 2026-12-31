@@ -28,8 +28,8 @@ export const DEFAULT_SETTINGS = {
   // the deal board: its own stages, separate from the lead stages. The last two (won / lost) close a deal.
   dealStages: [
     { id: 'important', en: 'Important', n: 'مهم', k: 'open' },
-    { id: 'nego', en: 'Negotiation', n: 'تفاوض', k: 'open' },
     { id: 'docs', en: 'Waiting Documents', n: 'بانتظار المستندات', k: 'open' },
+    { id: 'nego', en: 'Negotiation', n: 'تفاوض', k: 'open' },
     { id: 'payment', en: 'Waiting Payment', n: 'بانتظار الدفع', k: 'open' },
     { id: 'won', en: 'Won', n: 'تم التعاقد', k: 'won' },
     { id: 'lost', en: 'Closed Lost', n: 'خسارة', k: 'lost' },
@@ -231,7 +231,7 @@ export async function migrate() {
         WHEN stage IN ('new','lost','junk') THEN stage
         ELSE 'contacted' END,
       closed_at = CASE WHEN stage IN ('meeting','proposal','won') THEN NULL ELSE closed_at END`);
-    await q(`UPDATE deals SET stage = CASE stage WHEN 'dnew' THEN 'important' WHEN 'dwork' THEN 'nego' WHEN 'dwon' THEN 'won' WHEN 'dlost' THEN 'lost' ELSE stage END`);
+    await q(`UPDATE deals SET stage = CASE stage WHEN 'dnew' THEN 'important' WHEN 'dwork' THEN 'docs' WHEN 'dwon' THEN 'won' WHEN 'dlost' THEN 'lost' ELSE stage END`);
     await q(`INSERT INTO settings(key,value) VALUES('stages',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(D.stages)]);
     await q(`INSERT INTO settings(key,value) VALUES('dealStages',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(D.dealStages)]);
     const mm = await one(`SELECT value FROM settings WHERE key='meta'`);
@@ -239,11 +239,20 @@ export async function migrate() {
     await q(`INSERT INTO settings(key,value) VALUES('stagesV3', 'true')`);
     console.log('stages v3: moved', lv.length, 'leads to deals');
   }
+  // documents first, then negotiation (the price offer once we have the passport): swap them once
+  if (!(await one(`SELECT 1 FROM settings WHERE key='dealOrder2'`))) {
+    const ds = await one(`SELECT value FROM settings WHERE key='dealStages'`);
+    if (ds && Array.isArray(ds.value)) {
+      const st = ds.value, n = st.findIndex((x) => x.id === 'nego'), d = st.findIndex((x) => x.id === 'docs');
+      if (n >= 0 && d > n) { const [x] = st.splice(n, 1); st.splice(st.findIndex((y) => y.id === 'docs') + 1, 0, x); await q(`UPDATE settings SET value=$1 WHERE key='dealStages'`, [JSON.stringify(st)]); }
+    }
+    await q(`INSERT INTO settings(key,value) VALUES('dealOrder2','true')`);
+  }
   // Waiting Payment after Waiting Documents (added once; an admin can still rename or remove it later)
   if (!(await one(`SELECT 1 FROM settings WHERE key='dealPaymentStage'`))) {
     const ds = await one(`SELECT value FROM settings WHERE key='dealStages'`);
     if (ds && Array.isArray(ds.value) && !ds.value.some((x) => x.id === 'payment')) {
-      const st = ds.value, i = st.findIndex((x) => x.id === 'docs'), at = i >= 0 ? i + 1 : Math.max(0, st.findIndex((x) => (x.k || 'open') !== 'open'));
+      const st = ds.value, i = Math.max(st.findIndex((x) => x.id === 'docs'), st.findIndex((x) => x.id === 'nego')), at = i >= 0 ? i + 1 : Math.max(0, st.findIndex((x) => (x.k || 'open') !== 'open'));
       st.splice(at < 0 ? st.length : at, 0, { id: 'payment', en: 'Waiting Payment', n: 'بانتظار الدفع', k: 'open' });
       await q(`UPDATE settings SET value=$1 WHERE key='dealStages'`, [JSON.stringify(st)]);
     }

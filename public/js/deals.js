@@ -134,11 +134,14 @@ ${isNew && !d.lead_id ? `<label>العميل<input id="dLead" list="dLeadL" dir=
 ${isAdmin() ? `<label>المسؤول<select id="dAgt">${opt(agents().map((a) => [a.id, a.name]), d.agent_id || lead?.agent_id || '', 'مندوب العميل')}</select></label>` : ''}
 <label>تاريخ الإغلاق المتوقع<input id="dExp" type="date" value="${esc((d.expected_at || '').slice(0, 10))}"></label></div>
 <label>ملاحظات<textarea id="dN" dir="auto" rows="3" placeholder="—">${esc(d.notes || '')}</textarea></label>
-${isNew || (!d.next_task && dKind(d.stage) === 'open') ? `<div id="dTaskW">${dealTaskFields()}</div>` : d.next_task ? `<p class="sm muted">${ico('clock', 's')} المهمة الجاية: ${esc(d.next_task.text)} · ${dShort(T(d.next_task.due_at))}</p>` : ''}
+${isNew ? `<div id="dTaskW">${dealTaskFields()}</div>` : d.next_task ? `<p class="sm muted">${ico('clock', 's')} المهمة الجاية: ${esc(d.next_task.text)} · ${dShort(T(d.next_task.due_at))}</p>`
+    : dKind(d.stage) === 'open' ? `<p class="sm" style="color:var(--bad)">${ico('clock', 's')} مفيش مهمة على الصفقة دي: هنطلب منك تضيفها لما تقفل الكارت</p>` : ''}
 </form></div>
 <div class="df"><button class="btn pri" id="dSave">${isNew ? 'إنشاء الصفقة' : 'حفظ'}</button>${!isNew ? `<button class="btn" data-dl="${d.lead_id}">${ico('user', 's')}بطاقة العميل</button><span class="grow"></span><button class="btn danger" id="dDel">${ico('trash', 's')}حذف</button>` : '<button class="btn" data-close>إلغاء</button>'}</div>`);
   bindClose();
-  $('dlg').querySelectorAll('[data-dl]').forEach((a) => (a.onclick = () => { closeDialog(); openLead(+a.dataset.dl, []); }));
+  // an open deal with no task: ask for its next task once the card is closed, not before
+  if (!isNew) DLG_AFTER = () => { const x = DEALS.find((y) => y.id === d.id); if (x && !x.next_task && dKind(x.stage) === 'open') dealTaskDialog(x, null, 'كل صفقة لازم يكون عليها مهمة: الخطوة الجاية وموعدها'); };
+  $('dlg').querySelectorAll('[data-dl]').forEach((a) => (a.onclick = () => { DLG_AFTER = null; closeDialog(); openLead(+a.dataset.dl, []); }));
   $('dSave').onclick = async () => {
     let lead_id = d.lead_id;
     if (!lead_id) { const m = /#(\d+)$/.exec($('dLead').value.trim()); lead_id = m && +m[1]; if (!lead_id) return toast('اختر العميل من القائمة', true); }
@@ -152,7 +155,7 @@ ${isNew || (!d.next_task && dKind(d.stage) === 'open') ? `<div id="dTaskW">${dea
   if (del) del.onclick = async () => {
     if (!del.dataset.c) { del.dataset.c = 1; del.textContent = 'اضغط مرة أخرى للحذف'; return; }
     const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'DELETE' }), 'تم حذف الصفقة');
-    if (r) { setDeal({ id: d.id, deleted: true }); closeDialog(); render(); if (LD && LD.id === d.lead_id) drawLead(); }
+    if (r) { DLG_AFTER = null; setDeal({ id: d.id, deleted: true }); closeDialog(); render(); if (LD && LD.id === d.lead_id) drawLead(); }
   };
 }
 
