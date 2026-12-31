@@ -1,6 +1,41 @@
 // ---------- the deal board: its own stages, each deal tied to one lead ----------
 let DEALS = [];
-const DV = { q: '', agent: '' };
+const DV = (() => { try { return { q: '', agent: '', filter: { logic: 'and', conds: [] }, ...JSON.parse(localStorage.getItem('bh5.dv') || '{}'), q: '' }; } catch { return { q: '', agent: '', filter: { logic: 'and', conds: [] } }; } })();
+const saveDV = () => { try { localStorage.setItem('bh5.dv', JSON.stringify({ agent: DV.agent, filter: DV.filter })); } catch {} };
+// advanced filter fields for deals: the deal's own, then every lead field (custom fields included) through its lead
+let DFC = null, DFC_AT = 0;
+function DFIELDS() {
+  if (DFC && Date.now() - DFC_AT < 2000) return DFC;
+  const LM = new Map(LEADS.map((l) => [l.id, l]));
+  const nt = (d) => (d.next_task ? tState(false, d.next_task.due_at) : 'none');
+  const F = [
+    { k: 'title', n: 'عنوان الصفقة', t: 'text' },
+    { k: 'stage', n: 'مرحلة الصفقة', t: 'select', o: () => DST().map((s) => [s.id, s.n]) },
+    { k: 'dstatus', n: 'حالة الصفقة', t: 'select', o: () => [['open', 'مفتوحة'], ['won', 'تم التعاقد'], ['lost', 'خسارة']], g: (d) => dKind(d.stage) },
+    { k: 'agent', n: 'المسؤول', t: 'select', o: () => [['none', 'غير محدد'], ...USERS.map((u) => [String(u.id), u.name])], g: (d) => (d.agent_id ? String(d.agent_id) : 'none') },
+    { k: 'value', n: 'قيمة الصفقة', t: 'number' },
+    { k: 'dtask', n: 'المهمة الجاية', t: 'select', o: () => [['over', 'متأخرة'], ['today', 'اليوم'], ['later', 'قادمة'], ['none', 'لا توجد مهمة']], g: nt },
+    { k: 'notes', n: 'ملاحظات الصفقة', t: 'text' },
+    { k: 'expected_at', n: 'تاريخ الإغلاق المتوقع', t: 'date', g: (d) => (d.expected_at ? d.expected_at + 'T12:00:00' : null) },
+    { k: 'created_at', n: 'تاريخ إنشاء الصفقة', t: 'date' },
+    { k: 'updated_at', n: 'آخر تحديث للصفقة', t: 'date' },
+    { k: 'won_at', n: 'تاريخ التعاقد', t: 'date' },
+    { k: 'closed_at', n: 'تاريخ الإغلاق', t: 'date' },
+    ...FIELDS().filter((f) => !['wait', 'late', 'unread', 'esc', 'won_at'].includes(f.k)).map((f) => ({ ...f, k: 'l:' + f.k, n: f.k === 'stage' ? 'مرحلة العميل' : f.k === 'agent' ? 'مندوب العميل' : f.k === 'value' ? 'قيمة العميل' : f.n, lead: true, g: (d) => { const l = LM.get(d.lead_id); return l ? f.g(l) : (f.k === 'name' ? d.lead_name : f.k === 'phone' ? d.lead_phone : null); } })),
+  ];
+  for (const f of F) if (!f.g) f.g = (d) => d[f.k];
+  DFC = F; DFC_AT = Date.now();
+  return F;
+}
+const dealFilterTarget = () => ({
+  get: () => DV.filter || { logic: 'and', conds: [] }, set: (f) => { DV.filter = f; saveDV(); }, fields: DFIELDS,
+  count: (f) => applyFilter(dealsBase(false), f, DFIELDS()).length,
+  title: 'على أي حقل في الصفقة أو في العميل بتاعها، بما فيها الحقول المخصصة',
+  noun: [(n) => `عرض ${n} صفقة`, 'اعرض الصفقات اللي فيها'],
+  groups: (F) => [['الصفقة', F.filter((f) => !f.lead && f.t !== 'date')], ['تواريخ الصفقة', F.filter((f) => !f.lead && f.t === 'date')],
+    ['العميل', F.filter((f) => f.lead && !f.k.startsWith('l:cf:') && !f.k.startsWith('l:ans:') && f.t !== 'date')], ['تواريخ العميل', F.filter((f) => f.lead && f.t === 'date')],
+    ['الحقول المخصصة', F.filter((f) => f.k.startsWith('l:cf:'))], ['إجابات نموذج فيسبوك', F.filter((f) => f.k.startsWith('l:ans:'))]],
+});
 const DST = () => S.dealStages || [];
 const dKind = (id) => DST().find((s) => s.id === id)?.k || 'open';
 const dStName = (id) => DST().find((s) => s.id === id)?.n || id;
@@ -11,9 +46,10 @@ function setDeal(d) {
   if (d.deleted) { if (i >= 0) DEALS.splice(i, 1); }
   else if (i >= 0) DEALS[i] = normD(d); else DEALS.unshift(normD(d));
 }
-function dealsBase() {
+function dealsBase(withFilter = true) {
   const q = DV.q.trim().toLowerCase();
-  return DEALS.filter((d) => (!DV.agent || String(d.agent_id) === DV.agent) && (!q || `${d.title} ${d.lead_name || ''} ${d.lead_phone || ''}`.toLowerCase().includes(q)));
+  const L = DEALS.filter((d) => (!DV.agent || String(d.agent_id) === DV.agent) && (!q || `${d.title} ${d.lead_name || ''} ${d.lead_phone || ''}`.toLowerCase().includes(q)));
+  return withFilter && DV.filter?.conds?.length ? applyFilter(L, DV.filter, DFIELDS()) : L;
 }
 function dealCard(d) {
   const late = d.expected_at && dKind(d.stage) === 'open' && T(d.expected_at + 'T23:59:59') < Date.now();
@@ -38,7 +74,9 @@ V.deals = () => {
 <div class="act"><button class="btn pri" id="dNew">${ico('plus', 's')}صفقة جديدة</button></div></div>
 <div class="tb"><div class="srch">${ico('search', 's')}<input id="dQ" value="${esc(DV.q)}" placeholder="ابحث في الصفقات بالعنوان أو اسم العميل"></div>
 ${isAdmin() ? `<select id="dAg">${opt(agents().map((a) => [a.id, a.name]), DV.agent, 'كل المندوبين')}</select>` : ''}
+<button class="btn${DV.filter?.conds?.length ? ' on' : ''}" id="dF">${ico('filter', 's')}تصفية متقدمة${DV.filter?.conds?.length ? ` <span class="k">${DV.filter.conds.length}</span>` : ''}</button>
 ${isAdmin() ? `<a class="btn sm ghost" href="#settings?tab=stages">${ico('gear', 's')}مراحل الصفقات</a>` : ''}</div>
+${DV.filter?.conds?.length ? `<div class="row wrap" style="margin:-4px 0 10px;gap:6px">${DV.filter.conds.map((c, i) => `<span class="chip">${esc(condLabel(c, DFIELDS()))}<button data-drc="${i}" aria-label="إزالة الشرط">${ico('x', 's')}</button></span>`).join('')}${DV.filter.conds.length > 1 ? `<span class="sm muted">${DV.filter.logic === 'or' ? 'أي شرط' : 'كل الشروط'}</span>` : ''}<button class="btn xs ghost" id="dFclr">مسح التصفية</button></div>` : ''}
 <div class="board" role="region" aria-label="لوحة الصفقات" tabindex="0"><div class="cols">${DST().map(col).join('')}</div></div></div>`;
 };
 B.deals = (v) => {
@@ -46,7 +84,10 @@ B.deals = (v) => {
   on('dNew', () => dealDialog({ stage: DST()[0]?.id }));
   v.querySelectorAll('[data-dadd]').forEach((b) => (b.onclick = () => dealDialog({ stage: b.dataset.dadd })));
   const q = $('dQ'); if (q) q.oninput = () => { DV.q = q.value; keepFocus(render); };
-  const ag = $('dAg'); if (ag) ag.onchange = () => { DV.agent = ag.value; render(); };
+  const ag = $('dAg'); if (ag) ag.onchange = () => { DV.agent = ag.value; saveDV(); render(); };
+  on('dF', () => openFilter(dealFilterTarget()));
+  on('dFclr', () => { DV.filter = { logic: 'and', conds: [] }; saveDV(); render(); });
+  v.querySelectorAll('[data-drc]').forEach((b) => (b.onclick = () => { DV.filter.conds.splice(+b.dataset.drc, 1); saveDV(); render(); }));
   v.querySelectorAll('.dc').forEach((c) => {
     c.onclick = (e) => { const d = DEALS.find((x) => x.id === +c.dataset.did); if (e.target.closest('[data-dtask]')) return dealTaskDialog(d); dealDialog(d); };
     c.ondragstart = (e) => { e.dataTransfer.setData('text', 'd' + c.dataset.did); c.classList.add('dragging'); };

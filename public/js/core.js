@@ -135,7 +135,7 @@ function FIELDS() {
   FCACHE = F; FCACHE_AT = Date.now();
   return F;
 }
-const FIELD = (k) => FIELDS().find((f) => f.k === k);
+const FIELD = (k, F) => (F || FIELDS()).find((f) => f.k === k);
 const OPS = {
   text: [['has', 'يوجد'], ['nhas', 'لا يحتوي على'], ['eq', 'بالضبط'], ['neq', 'لا يساوي'], ['set', 'غير فارغ'], ['unset', 'فارغ']],
   select: [['in', 'أحد'], ['nin', 'ليس من'], ['set', 'غير فارغ'], ['unset', 'فارغ']],
@@ -145,8 +145,8 @@ const OPS = {
   bool: [['yes', 'نعم'], ['no', 'لا']],
 };
 const NOVAL = ['set', 'unset', 'today', 'yest', 'week', 'month', 'yes', 'no'];
-function matchCond(l, c) {
-  const f = FIELD(c.k); if (!f) return true;
+function matchCond(l, c, F) {
+  const f = FIELD(c.k, F); if (!f) return true;
   const raw = f.g(l), v = c.v;
   const empty = raw == null || raw === '' || (Array.isArray(raw) && !raw.length);
   if (c.op === 'set') return !empty;
@@ -170,14 +170,14 @@ function matchCond(l, c) {
   }
   return true;
 }
-const condOk = (c) => { const f = FIELD(c.k); if (!f) return false; if (NOVAL.includes(c.op)) return true; const v = c.v; return Array.isArray(v) ? v.some((x) => x !== '' && x != null) : v !== '' && v != null; };
-function applyFilter(L, flt) {
-  const cs = (flt?.conds || []).filter(condOk);
+const condOk = (c, F) => { const f = FIELD(c.k, F); if (!f) return false; if (NOVAL.includes(c.op)) return true; const v = c.v; return Array.isArray(v) ? v.some((x) => x !== '' && x != null) : v !== '' && v != null; };
+function applyFilter(L, flt, F) {
+  const cs = (flt?.conds || []).filter((c) => condOk(c, F));
   if (!cs.length) return L;
-  return L.filter((l) => (flt.logic === 'or' ? cs.some((c) => matchCond(l, c)) : cs.every((c) => matchCond(l, c))));
+  return L.filter((l) => (flt.logic === 'or' ? cs.some((c) => matchCond(l, c, F)) : cs.every((c) => matchCond(l, c, F))));
 }
-function condLabel(c) {
-  const f = FIELD(c.k); if (!f) return '';
+function condLabel(c, F) {
+  const f = FIELD(c.k, F); if (!f) return '';
   const op = (OPS[f.t].find((o) => o[0] === c.op) || [])[1] || '';
   let v = c.v;
   if (f.t === 'select' || f.t === 'multi') { const o = Object.fromEntries(f.o()); v = (Array.isArray(v) ? v : [v]).map((x) => o[x] || x).join('، '); }
