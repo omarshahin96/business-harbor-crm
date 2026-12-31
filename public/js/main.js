@@ -130,7 +130,7 @@ function route() {
   const h = OLD[h0] || h0;
   const p = new URLSearchParams(qs || '');
   if (h0 === 'board') LV.mode = 'board'; if (h0 === 'table') LV.mode = 'list';
-  if (p.get('tab')) setTab = p.get('tab');
+  if (p.get('tab') && (h === 'settings' || !h)) setTab = p.get('tab');
   view = TT[h] ? h : 'dash';
   render();
   if (p.get('lead')) { if (openId !== +p.get('lead')) openLead(+p.get('lead'), []); }

@@ -56,6 +56,7 @@ ${scard('المفاتيح API', 'لربط الموقع أو صفحات الهب�
 <form id="hAdd" class="stack" style="gap:8px;margin-top:14px;border-top:1px solid var(--line);padding-top:14px"><input id="hU" dir="ltr" placeholder="https://hooks.zapier.com/..." required><div class="row wrap">${Object.entries(HOOKS.events).map(([k, n]) => `<label class="chk xs"><input type="checkbox" name="hE" value="${k}"${['lead.created', 'lead.stage_changed'].includes(k) ? ' checked' : ''}> ${esc(n)}</label>`).join('')}</div><div><button class="btn pri">${ico('plus', 's')}إضافة webhook</button></div></form>`),
 };
 V.settings = () => {
+  if (typeof SP[setTab] !== 'function') setTab = 'team';
   if (setTab === 'api' && KEYS == null) api('/api/keys').then((r) => { KEYS = r; if (view === 'settings') render(); }).catch(() => (KEYS = []));
   if (setTab === 'hooks' && HOOKS == null) api('/api/hooks').then((r) => { HOOKS = r; if (view === 'settings') render(); }).catch(() => (HOOKS = { hooks: [], events: {} }));
   return `<div class="page"><div class="ph"><div><h2>الإعدادات</h2></div></div><div class="set"><div class="snav" role="tablist">${STABS.map(([k, n, ic]) => `<button role="tab" data-st2="${k}" aria-selected="${setTab === k}">${ico(ic, 's')}${n}</button>`).join('')}</div><div>${SP[setTab]()}</div></div></div>`;
