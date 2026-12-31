@@ -25,7 +25,8 @@ async function reloadOpen() {
 function nextStage(l) {
   if (isClosed(l)) return null;
   const os = openStages(), i = os.findIndex((s) => s.id === l.stage);
-  return os.slice(i + 1).find((s) => s.id !== 'noans') || stO(firstOf('won'));
+  const nx = os.slice(i + 1).find((s) => !skipStage(s)) || (firstOf('won') ? stO(firstOf('won')) : null);
+  return nx && nx.id !== l.stage ? nx : null;
 }
 
 // ---------- composer extras: emoji, attachments, voice notes ----------
@@ -328,9 +329,51 @@ async function moveStage(l, id) {
   if (!id || id === l.stage) return;
   const k = kind(id);
   if (k === 'lost' || k === 'junk') return reasonDialog(l, id);
+  if (stO(id).date) return postponeDialog(l, id);
+  if (stO(id).deal) return importantDialog(l, id);
   const r = await tryApi(() => api('/api/leads/' + l.id, { method: 'PATCH', body: { stage: id } }), `${l.name} ← ${stName(id)}`);
   if (r) { const x = LEADS.find((y) => y.id === l.id); if (x) x.stage = id; if (view === 'leads') render(); }
   reloadOpen();
+}
+// Postponed: until when (required). The board sorts this column by that date and a follow-up task is set for it.
+function postponeDialog(l, id, cb) {
+  const d0 = new Date(Date.now() + 30 * 864e5); d0.setHours(10, 0, 0, 0);
+  dialog(`${dHead(`${l ? esc(l.name) + ' ← ' : ''}${esc(stName(id))}`, 'مؤجل لحد إمتى؟ بيتعمل تذكير بمتابعة في التاريخ ده، والعمود بيترتب على حسب أقرب موعد.')}
+<form id="ppF"><div class="db"><label class="form f"><span>مؤجل حتى</span><input type="datetime-local" id="ppD" value="${dtLocal(d0.getTime())}" required></label>
+<div class="row wrap">${[[1, 'شهر'], [2, 'شهرين'], [3, '3 شهور'], [6, '6 شهور'], [7, '7 شهور'], [12, 'سنة']].map(([m, n]) => `<button type="button" class="btn xs" data-ppm="${m}">${n}</button>`).join('')}</div>
+<input id="ppN" placeholder="سبب التأجيل أو المطلوب وقتها (اختياري)" dir="auto"></div>
+<div class="df"><button class="btn pri">تأجيل</button><button type="button" class="btn" data-close>إلغاء</button></div></form>`);
+  bindClose();
+  $('dlg').querySelectorAll('[data-ppm]').forEach((b) => (b.onclick = () => { const d = new Date(), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + +b.dataset.ppm); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); d.setHours(10, 0, 0, 0); $('ppD').value = dtLocal(d.getTime()); }));
+  $('ppF').onsubmit = async (e) => {
+    e.preventDefault();
+    const until = new Date($('ppD').value).toISOString(), note = $('ppN').value.trim();
+    if (cb) { closeDialog(); return cb(until); }
+    const r = await tryApi(() => api('/api/leads/' + l.id, { method: 'PATCH', body: { stage: id, until, until_note: note } }), `${l.name} ← ${stName(id)} · ${dShort(T(until))}`);
+    if (r) { closeDialog(); const x = LEADS.find((y) => y.id === l.id); if (x) { x.stage = id; x.postponed_until = until; } if (view === 'leads') render(); reloadOpen(); }
+  };
+}
+// Important: the lead stays on the lead board and a deal opens on the deal board. Every deal needs its next task.
+function dealTaskFields(pre = {}) {
+  const d0 = new Date(Date.now() + 864e5); d0.setHours(10, 0, 0, 0);
+  return `<div class="sec" style="margin-top:6px"><b class="sm">المهمة الجاية للصفقة <span style="color:var(--bad)">*</span></b>
+<input id="dtX" required placeholder="مثلاً: اجتماع لعرض الخدمة / تجميع المستندات" dir="auto" value="${esc(pre.text || '')}" style="margin-top:6px">
+<div class="g2" style="margin-top:8px"><label class="form f"><span>النوع</span><select id="dtTy">${opt(Object.entries(TTYPE).map(([k, [n]]) => [k, n]), pre.type || 'meeting')}</select></label>
+<label class="form f"><span>الموعد</span><input type="datetime-local" id="dtD" required value="${dtLocal(pre.due || d0.getTime())}"></label></div></div>`;
+}
+const dealTaskBody = () => ({ text: $('dtX').value.trim(), type: $('dtTy').value, due: new Date($('dtD').value).toISOString() });
+function importantDialog(l, id) {
+  dialog(`${dHead(`${esc(l.name)} ← ${esc(stName(id))}`, 'العميل بيفضل في لوحة العملاء، وبتتفتح له صفقة في لوحة الصفقات.')}
+<form id="imF"><div class="db"><div class="g2"><label class="form f"><span>عنوان الصفقة</span><input id="imT" dir="auto" value="${esc('صفقة ' + l.name)}"></label>
+<label class="form f"><span>القيمة المتوقعة</span><input id="imV" type="number" min="0" value="${l.value || ''}" placeholder="—"></label></div>${dealTaskFields()}</div>
+<div class="df"><button class="btn pri">نقل وفتح صفقة</button><button type="button" class="btn" data-close>إلغاء</button></div></form>`);
+  bindClose();
+  $('imF').onsubmit = async (e) => {
+    e.preventDefault();
+    const deal = { title: $('imT').value.trim(), value: +$('imV').value || 0, task: dealTaskBody() };
+    const r = await tryApi(() => api('/api/leads/' + l.id, { method: 'PATCH', body: { stage: id, deal } }), `${l.name} ← ${stName(id)} · اتفتحت صفقة`);
+    if (r) { closeDialog(); const x = LEADS.find((y) => y.id === l.id); if (x) x.stage = id; if (view === 'leads') render(); reloadOpen(); }
+  };
 }
 function reasonDialog(l, id, cb) {
   const k = kind(id), list = k === 'lost' ? S.lostReasons : S.junkReasons;
@@ -359,11 +402,11 @@ function callDialog(l) {
   };
   $('cYes').onclick = () => {
     const os = openStages(), cur = os.findIndex((s) => s.id === l.stage);
-    const fwd = os.filter((s, i) => i > cur && s.id !== 'noans');
-    const keep = !['new', 'noans'].includes(l.stage);
+    const fwd = os.filter((s, i) => (i > cur || s.date) && !s.nr && s.id !== 'noans' && s.id !== l.stage);
+    const keep = !['new', 'noans'].includes(l.stage) && !stO(l.stage).nr;
     $('dlg').querySelector('.db').outerHTML = `<form id="cF"><div class="db"><b>إلامَ توصلتم؟</b>
 <div class="opts">${keep ? `<label class="opt"><input type="radio" name="cs" value="" checked><span><b>ما زال في ${esc(stName(l.stage))}</b></span></label>` : ''}${fwd.map((s, i) => `<label class="opt"><input type="radio" name="cs" value="${esc(s.id)}"${!keep && !i ? ' checked' : ''}><span><b>${esc(s.n)}</b>${s.sla ? `<small>${esc(s.sla)}</small>` : ''}</span></label>`).join('')}
-<label class="opt"><input type="radio" name="cs" value="${esc(firstOf('won'))}"><span><b style="color:var(--good)">تم التعاقد</b></span></label>
+${firstOf('won') ? `<label class="opt"><input type="radio" name="cs" value="${esc(firstOf('won'))}"><span><b style="color:var(--good)">تم التعاقد</b></span></label>` : ''}
 <label class="opt"><input type="radio" name="cs" value="${esc(firstOf('lost'))}"><span><b style="color:var(--bad)">خسارة</b><small>ستختار السبب</small></span></label>
 <label class="opt"><input type="radio" name="cs" value="${esc(firstOf('junk'))}"><span><b>غير صالح</b><small>ستختار السبب</small></span></label></div>
 <textarea id="cN" placeholder="ملخص المكالمة: ما الذي تحدثتما عنه؟ (تُحفظ كملاحظة)" dir="auto"></textarea>

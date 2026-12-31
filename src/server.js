@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { q, one, all, migrate, getSettings, setSetting, log, normPhone, closedIds } from './db.js';
 import { addClient, emitLead, emit } from './bus.js';
-import { createLead, notify, resolveNotifs, leadSummarySQL, changeStage, assignLead, findExisting } from './leads.js';
+import { createLead, notify, resolveNotifs, leadSummarySQL, changeStage, assignLead, findExisting, addDealTask, dealHooks } from './leads.js';
 import apiV1, { newKey } from './api.js';
 import * as hooks from './hooks.js';
 import * as wa from './wa.js';
@@ -248,7 +248,7 @@ app.put('/api/pr/conf', prOnly, wrap(async (req, res) => {
 }));
 
 // ---------- deals: a separate board, each deal tied to one lead ----------
-const DEAL_SQL = `SELECT d.*, to_char(d.expected_at, 'YYYY-MM-DD') AS expected_at, l.name AS lead_name, l.phone AS lead_phone, l.agent_id AS lead_agent, l.wa_pic, l.stage AS lead_stage FROM deals d JOIN leads l ON l.id=d.lead_id`;
+const DEAL_SQL = `SELECT d.*, to_char(d.expected_at, 'YYYY-MM-DD') AS expected_at, (SELECT row_to_json(t) FROM (SELECT id, text, due_at, type FROM tasks WHERE deal_id=d.id AND NOT done ORDER BY due_at LIMIT 1) t) AS next_task, l.name AS lead_name, l.phone AS lead_phone, l.agent_id AS lead_agent, l.wa_pic, l.stage AS lead_stage FROM deals d JOIN leads l ON l.id=d.lead_id`;
 const dealsFor = (u) => u.role === 'admin' ? all(`${DEAL_SQL} ORDER BY d.updated_at DESC LIMIT 5000`)
   : all(`${DEAL_SQL} WHERE d.agent_id=$1 OR l.agent_id=$1 ORDER BY d.updated_at DESC LIMIT 5000`, [u.id]);
 async function getDeal(req) {
@@ -257,6 +257,21 @@ async function getDeal(req) {
   return d;
 }
 const emitDeal = (d, del = false) => emit('deal', del ? { id: d.id, deleted: true } : d, (u) => u.role === 'admin' || u.id === d.agent_id || u.id === d.lead_agent);
+dealHooks.onDeal = async (id) => { const d = await one(`${DEAL_SQL} WHERE d.id=$1`, [id]); if (d) emitDeal(d); };
+const NEED_TASK = 'كل صفقة لازم يكون عليها مهمة: اكتب الخطوة الجاية وموعدها';
+const validTask = (t) => t && String(t.text || '').trim() && !isNaN(new Date(t.due));
+// a deal won on the deal board marks its lead won (reports, Meta "Converted"); un-winning clears it when no other deal is won
+async function syncLeadWon(leadId, by) {
+  const ds = (await getSettings()).dealStages || [], wonIds = ds.filter((x) => x.k === 'won').map((x) => x.id);
+  const w = await one('SELECT max(won_at) AS at, sum(value)::float AS v FROM deals WHERE lead_id=$1 AND stage = ANY($2)', [leadId, wonIds]);
+  const l = await one('SELECT * FROM leads WHERE id=$1', [leadId]);
+  if (w?.at && !l.won_at) {
+    await q('UPDATE leads SET won_at=$2, value=CASE WHEN value=0 THEN $3 ELSE value END, updated_at=now() WHERE id=$1', [leadId, w.at, w.v || 0]);
+    meta.sendStage(leadId, 'won').catch((e) => console.log('meta capi', e.message));
+    hooks.fire('lead.won', { lead_id: leadId });
+  } else if (!w?.at && l.won_at) await q('UPDATE leads SET won_at=NULL, updated_at=now() WHERE id=$1', [leadId]);
+  emitLead(await one('SELECT * FROM leads WHERE id=$1', [leadId]));
+}
 async function dealStage(stage) {
   const st = (await getSettings()).dealStages || [];
   const x = st.find((s) => s.id === stage) || st[0];
@@ -269,11 +284,14 @@ app.post('/api/deals', wrap(async (req, res) => {
   req.params.id = b.lead_id; const l = await getLead(req);
   const title = String(b.title || '').trim() || l.name || 'صفقة';
   const st = await dealStage(b.stage);
+  if (st.k === 'open' && !validTask(b.task)) return res.status(400).json({ error: NEED_TASK, need_task: true });
   const agent = req.user.role === 'admin' && b.agent_id ? +b.agent_id : (l.agent_id || req.user.id);
   const r = await one(`INSERT INTO deals(lead_id,title,value,stage,agent_id,expected_at,notes,created_by,closed_at,won_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [l.id, title, Number(b.value) || 0, st.id, agent, b.expected_at || null, String(b.notes || ''), req.user.id,
     st.k !== 'open' ? new Date() : null, st.k === 'won' ? new Date() : null]);
   await log(l.id, `صفقة جديدة: ${title}${Number(b.value) ? ' · ' + Number(b.value).toLocaleString('en-US') : ''}`, req.user.id);
+  if (st.k === 'open') await addDealTask({ id: r.id, lead_id: l.id, title, agent_id: agent }, b.task, req.user.id);
+  if (st.k === 'won') await syncLeadWon(l.id, req.user.id);
   const d = await one(`${DEAL_SQL} WHERE d.id=$1`, [r.id]); emitDeal(d); emitLead({ id: l.id, agent_id: l.agent_id });
   res.json(d);
 }));
@@ -286,12 +304,17 @@ app.patch('/api/deals/:id', wrap(async (req, res) => {
   if (b.expected_at !== undefined) put('expected_at', b.expected_at || null);
   if (b.notes !== undefined) put('notes', String(b.notes));
   if (b.agent_id !== undefined && req.user.role === 'admin') put('agent_id', b.agent_id ? +b.agent_id : null);
+  let stNew = null;
   if (b.stage !== undefined && b.stage !== d.stage) {
-    const st = await dealStage(b.stage);
+    const st = await dealStage(b.stage); stNew = st;
+    if (st.k === 'open' && !d.next_task && !validTask(b.task)) return res.status(400).json({ error: NEED_TASK, need_task: true });
     put('stage', st.id); put('closed_at', st.k !== 'open' ? new Date() : null); put('won_at', st.k === 'won' ? (d.won_at || new Date()) : null);
     await log(d.lead_id, `الصفقة «${d.title}»: ${st.n}`, req.user.id);
   }
   if (set.length) await q(`UPDATE deals SET ${set.join(',')}, updated_at=now() WHERE id=$1`, vals);
+  if (validTask(b.task)) await addDealTask(d, b.task, req.user.id);
+  if (stNew && stNew.k !== 'open') await q('UPDATE tasks SET done=true, done_at=now() WHERE deal_id=$1 AND NOT done', [d.id]);
+  if (stNew) await syncLeadWon(d.lead_id, req.user.id);
   const n = await one(`${DEAL_SQL} WHERE d.id=$1`, [d.id]); emitDeal(n);
   res.json(n);
 }));
@@ -376,7 +399,7 @@ app.patch('/api/leads/:id', wrap(async (req, res) => {
   const s = await getSettings();
   const b = req.body, sets = [], vals = [l.id], logs = [];
   const set = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
-  if (b.stage && b.stage !== l.stage) await changeStage(l, b.stage, b.close_reason, req.user.id);
+  if (b.stage && b.stage !== l.stage) await changeStage(l, b.stage, b.close_reason, req.user.id, { until: b.until, note: b.until_note, deal: b.deal });
   if (b.attempt) {
     set('attempts', (l.attempts || 0) + 1);
     set('last_attempt_at', new Date());
@@ -409,7 +432,7 @@ app.post('/api/leads/bulk', wrap(async (req, res) => {
   if (action === 'assign' && req.user.role !== 'admin') return res.status(403).json({ error: 'للمدير فقط' });
   let n = 0;
   for (const l of leads) {
-    if (action === 'stage') { if (await changeStage(l, value, reason, req.user.id)) n++; }
+    if (action === 'stage') { if (await changeStage(l, value, reason, req.user.id, { until: req.body.until })) n++; }
     else if (action === 'assign') { if (await assignLead(l, +value, req.user)) n++; }
     else if (action === 'tag' || action === 'untag') {
       const t = action === 'tag' ? [...new Set([...(l.tags || []), value])] : (l.tags || []).filter((x) => x !== value);
@@ -522,9 +545,13 @@ app.post('/api/leads/:id/call', wrap(async (req, res) => {
     await resolveNotifs(l.id, ['escalate']);
   } else {
     const n = (l.attempts || 0) + 1;
-    const toNoans = l.stage === 'new' && !l.last_in_at;
+    // new -> No Response 1 -> 2 -> 3, while the customer has never written back
+    const S0 = await getSettings(), nrs = S0.stages.filter((x) => x.nr).sort((a, b) => a.nr - b.nr);
+    const cur = l.stage === 'new' ? 0 : (S0.stages.find((x) => x.id === l.stage)?.nr || -1);
+    const nx = cur >= 0 && !l.last_in_at ? nrs.find((x) => x.nr === cur + 1) : null;
     await q(`UPDATE leads SET attempts=$2, last_attempt_at=now(), escalated=false
-      ${toNoans ? `, stage='noans', reached = reached || jsonb_build_object('noans', now())` : ''} WHERE id=$1`, [l.id, n]);
+      ${nx ? `, stage=$3, reached = reached || jsonb_build_object($3::text, now())` : ''} WHERE id=$1`, nx ? [l.id, n, nx.id] : [l.id, n]);
+    if (nx) await log(l.id, `المرحلة: ${nx.n}`, req.user.id);
     await log(l.id, `اتصال: لم يردّ (محاولة ${n} من 3)`, req.user.id);
   }
   if (note) await q('INSERT INTO messages(lead_id,dir,body,by_user) VALUES($1,$2,$3,$4)', [l.id, 'nt', 'ملخص المكالمة: ' + note, req.user.id]);
@@ -545,8 +572,10 @@ app.post('/api/leads/:id/tasks', wrap(async (req, res) => {
   const due = new Date(req.body.due);
   if (!text || isNaN(due)) return res.status(400).json({ error: 'اكتب المتابعة وموعدها' });
   const assignee = +req.body.assignee || l.agent_id || req.user.id;
-  const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by,type,priority,descr) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
-    [l.id, text, due, assignee, req.user.id, TT.includes(req.body.type) ? req.body.type : 'followup', TP.includes(req.body.priority) ? req.body.priority : 'normal', String(req.body.descr || '')]);
+  const dl = req.body.deal_id ? await one('SELECT id FROM deals WHERE id=$1 AND lead_id=$2', [+req.body.deal_id, l.id]) : null;
+  const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by,type,priority,descr,deal_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+    [l.id, text, due, assignee, req.user.id, TT.includes(req.body.type) ? req.body.type : 'followup', TP.includes(req.body.priority) ? req.body.priority : 'normal', String(req.body.descr || ''), dl?.id || null]);
+  if (dl) dealHooks.onDeal(dl.id).catch(() => {});
   hooks.fire('task.created', { lead_id: l.id, task: { id: t.id, text, due } });
   const a = await one('SELECT name FROM users WHERE id=$1', [assignee]);
   await log(l.id, `متابعة جديدة لـ ${a?.name}: ${text}`, req.user.id);
@@ -573,6 +602,7 @@ app.patch('/api/tasks/:id', wrap(async (req, res) => {
     await notify(+req.body.assignee, 'task', `${req.user.name} حوّل إليك مهمة: ${t.text}`, t.lead_id, req.user.id, t.id);
   }
   emitLead({ id: t.lead_id, agent_id: t.agent_id });
+  if (t.deal_id) dealHooks.onDeal(t.deal_id).catch(() => {});
   res.json({ ok: true });
 }));
 app.delete('/api/tasks/:id', wrap(async (req, res) => {
@@ -581,6 +611,7 @@ app.delete('/api/tasks/:id', wrap(async (req, res) => {
   await q('DELETE FROM tasks WHERE id=$1', [t.id]);
   await resolveNotifs(t.lead_id, ['task'], [t.id]);
   emitLead({ id: t.lead_id, agent_id: t.agent_id });
+  if (t.deal_id) dealHooks.onDeal(t.deal_id).catch(() => {});
   res.json({ ok: true });
 }));
 

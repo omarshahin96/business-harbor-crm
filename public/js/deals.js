@@ -20,6 +20,8 @@ function dealCard(d) {
   return `<div class="kc dc" draggable="true" data-did="${d.id}">
 <div class="r1"><b dir="auto">${esc(d.title)}</b>${d.value ? `<span class="val">${money(d.value)}</span>` : ''}</div>
 <div class="r2"><span dir="auto">${esc(d.lead_name || '—')}</span></div>
+${dKind(d.stage) === 'open' ? (d.next_task ? `<div class="r2 sm"><span class="due${T(d.next_task.due_at) < Date.now() ? ' late' : ''}" dir="auto">${ico('clock', 's')}${dShort(T(d.next_task.due_at))} · ${esc(d.next_task.text)}</span></div>`
+    : `<div class="r2 sm"><span class="tag bad" data-dtask="${d.id}">${ico('clock', 's')}مفيش مهمة: اضغط لإضافة</span></div>`) : ''}
 <div class="r3">${avatar(uName(d.agent_id), d.agent_id, 'sm')}<span class="sm muted">${esc(uName(d.agent_id))}</span><span class="grow"></span>${d.expected_at ? `<span class="due ${late ? 'late' : ''}" title="تاريخ الإغلاق المتوقع">${ico('cal', 's')}${dShort(T(d.expected_at + 'T12:00:00'))}</span>` : ''}</div></div>`;
 }
 V.deals = () => {
@@ -46,7 +48,7 @@ B.deals = (v) => {
   const q = $('dQ'); if (q) q.oninput = () => { DV.q = q.value; keepFocus(render); };
   const ag = $('dAg'); if (ag) ag.onchange = () => { DV.agent = ag.value; render(); };
   v.querySelectorAll('.dc').forEach((c) => {
-    c.onclick = () => dealDialog(DEALS.find((d) => d.id === +c.dataset.did));
+    c.onclick = (e) => { const d = DEALS.find((x) => x.id === +c.dataset.did); if (e.target.closest('[data-dtask]')) return dealTaskDialog(d); dealDialog(d); };
     c.ondragstart = (e) => { e.dataTransfer.setData('text', 'd' + c.dataset.did); c.classList.add('dragging'); };
     c.ondragend = () => c.classList.remove('dragging');
   });
@@ -56,14 +58,27 @@ B.deals = (v) => {
     c.ondrop = (e) => { e.preventDefault(); c.classList.remove('drop'); const id = +String(e.dataTransfer.getData('text')).replace(/^d/, ''); const d = DEALS.find((x) => x.id === id); if (d) moveDeal(d, c.dataset.dst); };
   });
 };
-async function moveDeal(d, stage) {
+async function moveDeal(d, stage, task) {
   if (d.stage === stage) return;
+  if (dKind(stage) === 'open' && !d.next_task && !task) return dealTaskDialog(d, (t) => moveDeal(d, stage, t), `${dStName(stage)}: كل صفقة لازم يكون عليها مهمة`);
   const old = d.stage; d.stage = stage; render();
-  const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body: { stage } }), `نُقلت إلى ${dStName(stage)}`);
+  const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body: { stage, task } }), `نُقلت إلى ${dStName(stage)}`);
   if (r) setDeal(r); else d.stage = old;
   render();
 }
 
+// every open deal needs its next task
+function dealTaskDialog(d, cb, sub) {
+  dialog(`${dHead('مهمة للصفقة: ' + esc(d.title), sub || 'الخطوة الجاية وموعدها')}<form id="dtF"><div class="db">${dealTaskFields()}</div>
+<div class="df"><button class="btn pri">حفظ</button><button type="button" class="btn" data-close>إلغاء</button></div></form>`);
+  bindClose();
+  $('dtF').onsubmit = async (e) => {
+    e.preventDefault(); const t = dealTaskBody(); closeDialog();
+    if (cb) return cb(t);
+    const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body: { task: t } }), 'تمت إضافة المهمة');
+    if (r) { setDeal(r); render(); }
+  };
+}
 // new or existing deal; for a new one from the board, pick the lead first
 function dealDialog(d0) {
   const d = d0 || {}, isNew = !d.id;
@@ -78,6 +93,7 @@ ${isNew && !d.lead_id ? `<label>العميل<input id="dLead" list="dLeadL" dir=
 ${isAdmin() ? `<label>المسؤول<select id="dAgt">${opt(agents().map((a) => [a.id, a.name]), d.agent_id || lead?.agent_id || '', 'مندوب العميل')}</select></label>` : ''}
 <label>تاريخ الإغلاق المتوقع<input id="dExp" type="date" value="${esc((d.expected_at || '').slice(0, 10))}"></label></div>
 <label>ملاحظات<textarea id="dN" dir="auto" rows="3" placeholder="—">${esc(d.notes || '')}</textarea></label>
+${isNew || (!d.next_task && dKind(d.stage) === 'open') ? `<div id="dTaskW">${dealTaskFields()}</div>` : d.next_task ? `<p class="sm muted">${ico('clock', 's')} المهمة الجاية: ${esc(d.next_task.text)} · ${dShort(T(d.next_task.due_at))}</p>` : ''}
 </form></div>
 <div class="df"><button class="btn pri" id="dSave">${isNew ? 'إنشاء الصفقة' : 'حفظ'}</button>${!isNew ? `<button class="btn" data-dl="${d.lead_id}">${ico('user', 's')}بطاقة العميل</button><span class="grow"></span><button class="btn danger" id="dDel">${ico('trash', 's')}حذف</button>` : '<button class="btn" data-close>إلغاء</button>'}</div>`);
   bindClose();
@@ -87,6 +103,7 @@ ${isAdmin() ? `<label>المسؤول<select id="dAgt">${opt(agents().map((a) => 
     if (!lead_id) { const m = /#(\d+)$/.exec($('dLead').value.trim()); lead_id = m && +m[1]; if (!lead_id) return toast('اختر العميل من القائمة', true); }
     const body = { title: $('dT').value.trim(), value: +$('dVal').value || 0, stage: $('dSt').value, expected_at: $('dExp').value || null, notes: $('dN').value };
     if ($('dAgt')) body.agent_id = $('dAgt').value || null;
+    if ($('dtX') && (dKind(body.stage) === 'open')) { if (!$('dtX').value.trim() || !$('dtD').value) return toast('كل صفقة لازم يكون عليها مهمة: اكتب الخطوة الجاية وموعدها', true); body.task = dealTaskBody(); }
     const r = await tryApi(() => isNew ? api('/api/deals', { method: 'POST', body: { ...body, lead_id } }) : api('/api/deals/' + d.id, { method: 'PATCH', body }), isNew ? 'تم إنشاء الصفقة' : 'تم الحفظ');
     if (r) { setDeal(r); closeDialog(); render(); if (LD && LD.id === r.lead_id) drawLead(); }
   };

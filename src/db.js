@@ -13,22 +13,25 @@ export const one = async (text, params) => (await pool.query(text, params)).rows
 export const all = async (text, params) => (await pool.query(text, params)).rows;
 
 export const DEFAULT_SETTINGS = {
+  // lead board (v3, Jan 2027): three no-response rounds, postponed needs a date, Important opens a deal on the deal board
   stages: [
-    { id: 'new', en: 'New Lead', n: 'جديد', sla: 'الرد خلال 15 دقيقة', k: 'open' },
-    { id: 'noans', en: 'No Answer', n: 'لم يرد', sla: '3 محاولات ثم تحويل', k: 'open' },
-    { id: 'interested', en: 'Interested', n: 'مهتم', sla: 'دراسة الطلب والمستندات', k: 'open' },
-    { id: 'meeting', en: 'Meeting', n: 'اجتماع', sla: 'محدد أو مكتمل', k: 'open' },
-    { id: 'proposal', en: 'Proposal & Negotiation', n: 'العرض والتفاوض', sla: 'ملف العرض + القيمة', k: 'open' },
-    { id: 'won', en: 'Won', n: 'تم التعاقد', sla: 'العقد موقّع', k: 'won' },
+    { id: 'new', en: 'New', n: 'جديد', sla: 'الرد خلال 15 دقيقة', k: 'open' },
+    { id: 'nr1', en: 'No Response 1', n: 'لم يرد 1', sla: 'المحاولة الأولى', k: 'open', nr: 1 },
+    { id: 'nr2', en: 'No Response 2', n: 'لم يرد 2', sla: 'المحاولة الثانية', k: 'open', nr: 2 },
+    { id: 'nr3', en: 'No Response 3', n: 'لم يرد 3', sla: 'المحاولة الثالثة', k: 'open', nr: 3 },
+    { id: 'contacted', en: 'Contacted', n: 'تم التواصل', sla: 'تحديد الخطوة التالية', k: 'open' },
+    { id: 'postponed', en: 'Postponed', n: 'مؤجل', sla: 'تاريخ المتابعة إلزامي', k: 'open', date: true },
+    { id: 'important', en: 'Important', n: 'مهم', sla: 'يفتح صفقة في لوحة الصفقات', k: 'open', deal: true },
     { id: 'lost', en: 'Lost', n: 'عميل لم يكمل', sla: 'سبب إلزامي', k: 'lost' },
     { id: 'junk', en: 'Junk', n: 'عميل غير صالح', sla: 'سبب إلزامي', k: 'junk' },
   ],
   // the deal board: its own stages, separate from the lead stages. The last two (won / lost) close a deal.
   dealStages: [
-    { id: 'dnew', en: 'New deal', n: 'صفقة جديدة', k: 'open' },
-    { id: 'dwork', en: 'In progress', n: 'قيد التنفيذ', k: 'open' },
-    { id: 'dwon', en: 'Won', n: 'تم الإغلاق', k: 'won' },
-    { id: 'dlost', en: 'Lost', n: 'خسارة', k: 'lost' },
+    { id: 'important', en: 'Important', n: 'مهم', k: 'open' },
+    { id: 'nego', en: 'Negotiation', n: 'تفاوض', k: 'open' },
+    { id: 'docs', en: 'Waiting Documents', n: 'بانتظار المستندات', k: 'open' },
+    { id: 'won', en: 'Won', n: 'تم التعاقد', k: 'won' },
+    { id: 'lost', en: 'Closed Lost', n: 'خسارة', k: 'lost' },
   ],
   lostReasons: ['لم يرد بعد المتابعة', 'غير مهتم', 'السعر', 'ليس الآن', 'غير مؤهل للترخيص', 'اختار جهة أخرى'],
   junkReasons: ['رقم خاطئ', 'مكرر', 'رسائل مزعجة', 'يبحث عن عمل', 'خدمة لا نقدمها'],
@@ -115,6 +118,8 @@ export async function migrate() {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS lost_at timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_username text;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS postponed_until timestamptz;
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS deal_id int;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS pn_suggest text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_about text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS wa_pic bigint;
@@ -204,6 +209,34 @@ export async function migrate() {
   if (st && Array.isArray(st.value) && st.value.some((x) => x.id === 'contacted') && !st.value.some((x) => x.id === 'junk')) {
     await q(`UPDATE leads SET stage = CASE stage WHEN 'contacted' THEN 'noans' WHEN 'qualified' THEN 'interested' ELSE stage END`);
     await q(`DELETE FROM settings WHERE key IN ('stages','tags')`);
+  }
+  // v2 -> v3 (lead + deal boards agreed with the team): move every lead and deal onto the new stages once
+  const v3 = await one(`SELECT value FROM settings WHERE key='stagesV3'`);
+  if (!v3) {
+    const D = DEFAULT_SETTINGS;
+    // leads that reached a meeting or beyond get a deal; a won lead keeps won_at and gets a won deal
+    const dealFor = { meeting: 'important', proposal: 'nego', won: 'won' };
+    const lv = await all(`SELECT id, name, stage, agent_id, value, won_at FROM leads WHERE stage = ANY($1)`, [Object.keys(dealFor)]);
+    for (const l of lv) {
+      if (await one('SELECT 1 FROM deals WHERE lead_id=$1', [l.id])) continue;
+      const st = dealFor[l.stage];
+      await q(`INSERT INTO deals(lead_id,title,value,stage,agent_id,closed_at,won_at) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+        [l.id, 'صفقة ' + l.name, Number(l.value) || 0, st, l.agent_id, st === 'won' ? (l.won_at || new Date()) : null, st === 'won' ? (l.won_at || new Date()) : null]);
+    }
+    await q(`UPDATE leads SET stage = CASE
+        WHEN stage='noans' THEN CASE WHEN attempts>=3 THEN 'nr3' WHEN attempts=2 THEN 'nr2' ELSE 'nr1' END
+        WHEN stage='interested' THEN 'contacted'
+        WHEN stage IN ('meeting','proposal','won') THEN 'important'
+        WHEN stage IN ('new','lost','junk') THEN stage
+        ELSE 'contacted' END,
+      closed_at = CASE WHEN stage IN ('meeting','proposal','won') THEN NULL ELSE closed_at END`);
+    await q(`UPDATE deals SET stage = CASE stage WHEN 'dnew' THEN 'important' WHEN 'dwork' THEN 'nego' WHEN 'dwon' THEN 'won' WHEN 'dlost' THEN 'lost' ELSE stage END`);
+    await q(`INSERT INTO settings(key,value) VALUES('stages',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(D.stages)]);
+    await q(`INSERT INTO settings(key,value) VALUES('dealStages',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(D.dealStages)]);
+    const mm = await one(`SELECT value FROM settings WHERE key='meta'`);
+    if (mm?.value) { const m = mm.value; if (!m.qualifiedStage || ['interested', 'meeting', 'proposal'].includes(m.qualifiedStage)) m.qualifiedStage = 'important'; await q(`UPDATE settings SET value=$1 WHERE key='meta'`, [JSON.stringify(m)]); }
+    await q(`INSERT INTO settings(key,value) VALUES('stagesV3', 'true')`);
+    console.log('stages v3: moved', lv.length, 'leads to deals');
   }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     await q('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO NOTHING', [k, JSON.stringify(v)]);

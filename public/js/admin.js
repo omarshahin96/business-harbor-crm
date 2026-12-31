@@ -250,7 +250,7 @@ ${ready ? `<div class="row wrap" style="margin:10px 0;gap:14px"><span>${LANG ===
 <label>رمز اختبار الأحداث (اختياري)<input id="mTest" dir="ltr" value="${esc(c.testCode || '')}" placeholder="TEST12345"></label>
 <label>«عميل مؤهل» في تقرير العائد يبدأ من مرحلة<select id="mQual">${stages.filter((x) => (x.k || 'open') === 'open').map((x) => `<option value="${x.id}"${(c.qualifiedStage || 'interested') === x.id ? ' selected' : ''}>${esc(x.n)}</option>`).join('')}</select></label></div>
 <h4 style="margin:14px 0 6px;font-size:13px">الحدث الذي يُرسل عند كل مرحلة (اتركه فارغاً لعدم الإرسال)</h4>
-<div class="g3">${stages.map((x) => `<label>${esc(x.n)}<input data-mev="${x.id}" dir="ltr" value="${esc((c.events || {})[x.id] || '')}" placeholder="—"></label>`).join('')}</div>
+<div class="g3">${[...stages, ...(stages.some((x) => x.id === 'won') ? [] : [{ id: 'won', n: LANG === 'en' ? 'Won (deal board)' : 'تم التعاقد (لوحة الصفقات)' }])].map((x) => `<label>${esc(x.n)}<input data-mev="${x.id}" dir="ltr" value="${esc((c.events || {})[x.id] || '')}" placeholder="—"></label>`).join('')}</div>
 <label class="chk" style="margin-top:12px"><input type="checkbox" id="mOn"${c.enabled ? ' checked' : ''}> تفعيل الإرسال</label>
 <div class="row wrap" style="margin-top:12px"><button class="btn pri">حفظ</button><button type="button" class="btn" id="mTestB">اختبار الربط</button></div></form>
 <details style="margin-top:12px"><summary class="sm muted">من أين أحصل على هذه البيانات؟</summary><ol class="steps">

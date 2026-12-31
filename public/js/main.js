@@ -28,11 +28,18 @@ function render() {
   renderTop();
   keepFocus(() => {
     const v = $('view'), pg = v.querySelector('.page');
-    const sc = v.scrollTop, ps = pg?.scrollTop, bs = v.querySelector('.board')?.scrollLeft, cs = v.querySelector('.convs')?.scrollTop, tw = v.querySelector('.tw')?.scrollTop;
+    const sc = v.scrollTop, ps = pg?.scrollTop, bs = v.querySelector('.board')?.scrollLeft, bt = v.querySelector('.board')?.scrollTop, cs = v.querySelector('.convs')?.scrollTop, tw = v.querySelector('.tw')?.scrollTop;
+    // each board column scrolls on its own: keep every column where it was (closing a lead card re-draws the board)
+    const cols = [...v.querySelectorAll('.col .cards')].map((x) => [x.parentElement.dataset.st || x.parentElement.dataset.dst || x.parentElement.dataset.prs, x.scrollTop]).filter((x) => x[1]);
+    const wy = window.scrollY, sameView = v.dataset.v === view;
     const html = V[view]();
     v.innerHTML = html; v.dataset.v = view;
+    if (sameView) {
+      for (const [k, y] of cols) { const x = v.querySelector(`.col[data-st="${CSS.escape(k)}"] .cards, .col[data-dst="${CSS.escape(k)}"] .cards, .col[data-prs="${CSS.escape(k)}"] .cards`); if (x) x.scrollTop = y; }
+      if (wy && window.scrollY !== wy) window.scrollTo(0, wy);
+    }
     v.scrollTop = sc; const p2 = v.querySelector('.page'); if (p2 && ps) p2.scrollTop = ps;
-    const b = v.querySelector('.board'); if (b && bs != null) b.scrollLeft = bs;
+    const b = v.querySelector('.board'); if (b && bs != null) b.scrollLeft = bs; if (b && bt && sameView) b.scrollTop = bt;
     const c = v.querySelector('.convs'); if (c && cs != null) c.scrollTop = cs;
     const t = v.querySelector('.tw'); if (t && tw) t.scrollTop = tw;
     if (B[view]) B[view](v);

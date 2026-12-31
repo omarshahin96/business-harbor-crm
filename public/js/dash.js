@@ -14,7 +14,7 @@ function periodRange(p) {
   return [from, now, from - n * D, from];
 }
 // funnel: a stage counts as reached if the lead is in it, passed it, or ever touched it
-const ORDER = () => [...openStages().map((s) => s.id), firstOf('won')];
+const ORDER = () => [...openStages().map((s) => s.id), firstOf('won')].filter(Boolean);
 function reached(l, id) {
   if (id === 'contacted') return !!(l.reached?.contacted || l.first_response_min != null || l.attempts > 0 || (l.stage !== 'new' && kind(l.stage) !== 'junk'));
   if (l.reached && l.reached[id]) return true;
@@ -24,9 +24,9 @@ function reached(l, id) {
 }
 function funnel(L) {
   const valid = L.filter((l) => kind(l.stage) !== 'junk');
-  const mid = openStages().filter((s) => !['new', 'noans'].includes(s.id));
+  const mid = openStages().filter((s) => !['new', 'noans', 'contacted'].includes(s.id) && !skipStage(s));
   return [['العملاء', L.length], ['عملاء صالحون', valid.length], ['تم التواصل', valid.filter((l) => reached(l, 'contacted')).length],
-    ...mid.map((s) => [s.n, valid.filter((l) => reached(l, s.id)).length]), ['تعاقد', valid.filter((l) => kind(l.stage) === 'won').length]];
+    ...mid.map((s) => [s.n, valid.filter((l) => reached(l, s.id)).length]), ['تعاقد', valid.filter((l) => isWon(l)).length]];
 }
 const inR = (t, a, b) => { const x = T(t); return x >= a && x < b; };
 function hbars(rows, color, total) {
@@ -70,13 +70,13 @@ const WTABS = {
 V.dash = () => {
   const [a, b, pa, pb] = periodRange(DS.p), A = dashLeads();
   const cur = A.filter((l) => inR(l.created_at, a, b)), prev = A.filter((l) => inR(l.created_at, pa, pb));
-  const won = A.filter((l) => kind(l.stage) === 'won' && inR(l.won_at || l.closed_at, a, b)), wonP = A.filter((l) => kind(l.stage) === 'won' && inR(l.won_at || l.closed_at, pa, pb));
+  const won = A.filter((l) => isWon(l) && inR(l.won_at || l.closed_at, a, b)), wonP = A.filter((l) => isWon(l) && inR(l.won_at || l.closed_at, pa, pb));
   const wv = won.reduce((s, l) => s + l.value, 0), wvP = wonP.reduce((s, l) => s + l.value, 0);
   const cnt = (L, id) => L.filter((l) => kind(l.stage) !== 'junk' && reached(l, id)).length;
   const valid = (L) => L.filter((l) => kind(l.stage) !== 'junk').length;
   const fr = (L) => median(L.filter((l) => l.first_response_min != null).map((l) => l.first_response_min));
-  const midId = openStages().find((s) => s.id === 'interested')?.id || openStages()[2]?.id, meetId = openStages().find((s) => s.id === 'meeting')?.id;
-  const conv = (L) => pct(L.filter((l) => kind(l.stage) === 'won').length, valid(L));
+  const midId = openStages().find((s) => s.deal)?.id || openStages().find((s) => s.id === 'interested')?.id || openStages()[2]?.id, meetId = openStages().find((s) => s.id === 'meeting')?.id;
+  const conv = (L) => pct(L.filter((l) => isWon(l)).length, valid(L));
   const m = fr(cur), mP = fr(prev);
   const open = A.filter((l) => !isClosed(l)), openV = open.reduce((s, l) => s + l.value, 0);
   const K = [
@@ -94,16 +94,16 @@ V.dash = () => {
   const days = []; const d0 = DS.p === 'today' ? dayS(Date.now()) - 13 * D : dayS(a);
   for (let t = d0; t < b && days.length < 92; t += D) days.push(dayS(t + 2 * H));
   const byDay = (L, f) => days.map((d) => L.filter((l) => dayS(T(f(l))) === d).length);
-  const chart = barChart(days, [{ n: 'عملاء', c: '#26488A', v: byDay(A, (l) => l.created_at) }, { n: 'تعاقدات', c: '#16824b', v: byDay(A.filter((l) => kind(l.stage) === 'won'), (l) => l.won_at || l.closed_at) }]);
+  const chart = barChart(days, [{ n: 'عملاء', c: '#26488A', v: byDay(A, (l) => l.created_at) }, { n: 'تعاقدات', c: '#16824b', v: byDay(A.filter((l) => isWon(l)), (l) => l.won_at || l.closed_at) }]);
   const pipe = openStages().map((s) => { const L = open.filter((l) => l.stage === s.id); return [s.n, L.length, stC(s.id), L.some((l) => l.value) ? money(L.reduce((x, l) => x + l.value, 0)) : '']; });
   const srcRows = countBy(cur, (l) => l.src).map(([k, v], i) => [SRC[k] || k, v, ['#26488A', '#6E3287', '#0b7285', '#b7791f'][i % 4]]);
   // campaigns
-  const camps = uniq(cur.map((l) => l.campaign)).map((c) => { const L = cur.filter((l) => l.campaign === c); return { c, n: L.length, v: valid(L), ct: cnt(L, 'contacted'), q: cnt(L, midId), w: L.filter((l) => kind(l.stage) === 'won').length, j: L.filter((l) => kind(l.stage) === 'junk').length }; }).sort((x, y) => y.n - x.n).slice(0, 8);
+  const camps = uniq(cur.map((l) => l.campaign)).map((c) => { const L = cur.filter((l) => l.campaign === c); return { c, n: L.length, v: valid(L), ct: cnt(L, 'contacted'), q: cnt(L, midId), w: L.filter((l) => isWon(l)).length, j: L.filter((l) => kind(l.stage) === 'junk').length }; }).sort((x, y) => y.n - x.n).slice(0, 8);
   const noC = cur.filter((l) => !l.campaign).length;
   // agents
   const ag = isAdmin() && !DS.ag ? agents().filter((u) => u.in_pool || LEADS.some((l) => l.agent_id === u.id)).map((u) => {
     const L = cur.filter((l) => l.agent_id === u.id), mine = LEADS.filter((l) => l.agent_id === u.id);
-    return { u, n: L.length, m: fr(L), w: A.filter((l) => l.agent_id === u.id && kind(l.stage) === 'won' && inR(l.won_at || l.closed_at, a, b)).length, late: mine.filter(isLate).length, over: TASKS.filter((t) => !t.done && t.assignee === u.id && tState(false, t.due_at) === 'over').length, open: mine.filter((l) => !isClosed(l)).length };
+    return { u, n: L.length, m: fr(L), w: A.filter((l) => l.agent_id === u.id && isWon(l) && inR(l.won_at || l.closed_at, a, b)).length, late: mine.filter(isLate).length, over: TASKS.filter((t) => !t.done && t.assignee === u.id && tState(false, t.due_at) === 'over').length, open: mine.filter((l) => !isClosed(l)).length };
   }) : null;
   // work widget
   const mineOnly = isAdmin() ? A : LEADS.filter((l) => l.agent_id === ME.id);
@@ -222,7 +222,7 @@ ${rows.map((x) => `<tr><td dir="auto">${esc(x.name)}${!x.spend && x.leads ? ` <s
 function reportHTML(L, TK, snap) {
   const fn = funnel(L), validN = fn[1][1];
   const fr = L.filter((l) => l.first_response_min != null).map((l) => l.first_response_min), med = median(fr);
-  const won = L.filter((l) => kind(l.stage) === 'won'), wonV = won.reduce((a, l) => a + l.value, 0);
+  const won = L.filter((l) => isWon(l)), wonV = won.reduce((a, l) => a + l.value, 0);
   const lost = L.filter((l) => kind(l.stage) === 'lost'), junk = L.filter((l) => kind(l.stage) === 'junk');
   const K = [kpi('users', 'العملاء', L.length, snap ? snap.meta.period : rpPeriodLabel()), kpi('check', 'عملاء صالحون', validN, pct(validN, L.length) + '% من العملاء'), kpi('phone', 'تم التواصل', fn[2][1], pct(fn[2][1], validN) + '% من الصالحة'),
     kpi('target', 'تعاقدات', won.length, pct(won.length, validN) + '% من الصالحة'), kpi('money', 'قيمة العقود', money(wonV), won.length ? 'متوسط ' + money(Math.round(wonV / won.length)) : '—'),
@@ -233,13 +233,13 @@ function reportHTML(L, TK, snap) {
   const [dn, dfn] = dims[RP.bd];
   const groups = uniq(L.map(dfn)).map((g) => [g, L.filter((l) => dfn(l) === g)]).sort((a, b) => b[1].length - a[1].length);
   const heads = fn.slice(2).map((f) => f[0]);
-  const brow = (name, M, cls = '') => { const f = funnel(M), m = median(M.filter((l) => l.first_response_min != null).map((l) => l.first_response_min)); const lj = M.filter((l) => ['lost', 'junk'].includes(kind(l.stage))).length; const rev = M.filter((l) => kind(l.stage) === 'won').reduce((a, l) => a + l.value, 0);
+  const brow = (name, M, cls = '') => { const f = funnel(M), m = median(M.filter((l) => l.first_response_min != null).map((l) => l.first_response_min)); const lj = M.filter((l) => ['lost', 'junk'].includes(kind(l.stage))).length; const rev = M.filter((l) => isWon(l)).reduce((a, l) => a + l.value, 0);
     return `<tr class="${cls}"><td>${esc(name)}</td><td class="n">${f[0][1]}</td><td class="n">${pct(f[1][1], f[0][1])}%</td>${f.slice(2).map((x, i) => `<td class="n">${i === f.length - 3 ? `<b>${x[1]}</b>` : x[1]}</td>`).join('')}<td class="n">${pct(f[f.length - 1][1], f[1][1])}%</td><td class="n">${fmtMin(m)}</td><td class="n">${lj}</td><td class="n">${money(rev)}</td></tr>`; };
   const lostWhere = countBy(lost, (l) => { const O = ORDER(); for (let i = O.length - 2; i >= 0; i--) if (reached(l, O[i])) return stName(O[i]); return stName(O[0]); });
   const st = agents().filter((a) => a.in_pool || L.some((l) => l.agent_id === a.id)).map((a) => {
     const M = L.filter((l) => l.agent_id === a.id), f2 = M.filter((l) => l.first_response_min != null).map((l) => l.first_response_min);
     return { a, n: M.length, med: median(f2), inS: f2.length ? pct(f2.filter((x) => x <= S.sla).length, f2.length) + '%' : '—', att: M.length ? (M.reduce((s, l) => s + (l.attempts || 0), 0) / M.length).toFixed(1) : '—',
-      untouched: M.filter((l) => l.stage === 'new').length, tOver: TK.filter((t) => !t.done && t.assignee === a.id && tState(false, t.due_at) === 'over').length, late: M.filter(isLate).length, esc: M.filter((l) => l.escalated && !isClosed(l)).length, won: M.filter((l) => kind(l.stage) === 'won').length };
+      untouched: M.filter((l) => l.stage === 'new').length, tOver: TK.filter((t) => !t.done && t.assignee === a.id && tState(false, t.due_at) === 'over').length, late: M.filter(isLate).length, esc: M.filter((l) => l.escalated && !isClosed(l)).length, won: M.filter((l) => isWon(l)).length };
   });
   const red = (v, bad) => `<td class="n" style="${bad ? 'color:var(--bad);font-weight:700' : ''}">${v}</td>`;
   const conds = snap ? (snap.meta.conds || []) : rpConds().map(condLabel);

@@ -10,7 +10,7 @@ const T = (x) => (x ? new Date(x).getTime() : 0);
 const SRC = { fb: 'نموذج فيسبوك', wa: 'واتساب', manual: 'يدوي', api: 'API / الموقع' };
 const SRCT = { fb: 'pri', wa: 'good', manual: '', api: 'sec' };
 const FT = { text: 'نص', longtext: 'نص طويل', number: 'رقم', money: 'مبلغ', date: 'تاريخ', select: 'قائمة', multi: 'اختيار متعدد', bool: 'نعم / لا', phone: 'رقم هاتف', url: 'رابط' };
-const STC = { new: '#26488A', noans: '#b7791f', interested: '#6E3287', meeting: '#0b7285', proposal: '#4338ca', won: '#16824b', lost: '#c63535', junk: '#8b91a8' };
+const STC = { new: '#26488A', nr1: '#d9a21b', nr2: '#c77d12', nr3: '#b45309', contacted: '#0b7285', postponed: '#6E3287', important: '#16824b', noans: '#b7791f', interested: '#6E3287', meeting: '#0b7285', proposal: '#4338ca', won: '#16824b', lost: '#c63535', junk: '#8b91a8' };
 const PAL = ['#26488A', '#6E3287', '#0b7285', '#b7791f', '#4338ca', '#c2410c', '#0f766e', '#9d174d', '#4d7c0f', '#7c3aed'];
 const KC = { open: '#26488A', won: '#16824b', lost: '#c63535', junk: '#8b91a8' };
 const KN = { open: 'مفتوحة', won: 'تعاقد', lost: 'خسارة', junk: 'غير صالح' };
@@ -58,6 +58,10 @@ const kind = (id) => stO(id).k || 'open';
 const stC = (id) => STC[id] || (kind(id) === 'open' ? PAL[S.stages.findIndex((s) => s.id === id) % PAL.length] : KC[kind(id)]);
 const stTag = (id) => `<span class="st" style="--c:${stC(id)}">${esc(stName(id))}</span>`;
 const isClosed = (l) => kind(l.stage) !== 'open';
+// won = a won lead stage (old pipeline) or a lead whose deal was won on the deal board
+const isWon = (l) => kind(l.stage) === 'won' || !!l.won_at;
+// stages the "next step" buttons skip: no-response rounds and postponed (they need their own action)
+const skipStage = (s) => !!(s.nr || s.date || s.id === 'noans');
 const openStages = () => S.stages.filter((s) => (s.k || 'open') === 'open');
 const closedStages = () => S.stages.filter((s) => s.k && s.k !== 'open');
 const firstOf = (k) => S.stages.find((s) => s.k === k)?.id;

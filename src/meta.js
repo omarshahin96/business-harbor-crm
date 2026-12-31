@@ -9,7 +9,8 @@ import { q, one, all, getSettings, setSetting } from './db.js';
 const G = process.env.META_GRAPH || 'https://graph.facebook.com/v22.0';
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
-export const DEFAULT_EVENTS = { interested: 'Qualified Lead', meeting: 'Meeting Booked', proposal: 'Proposal Sent', won: 'Converted', junk: 'Disqualified Lead' };
+// lead stages, plus 'won' which fires when the lead's deal is won on the deal board
+export const DEFAULT_EVENTS = { important: 'Qualified Lead', won: 'Converted', junk: 'Disqualified Lead' };
 
 export async function graph(method, path, token, params = {}) {
   const u = new URL(G + path);
@@ -105,9 +106,9 @@ export async function spendReport({ since, until, level = 'campaign' }) {
   const s = await getSettings();
   const kind = Object.fromEntries(s.stages.map((x) => [x.id, x.k || 'open']));
   const order = s.stages.map((x) => x.id);
-  const qIdx = order.indexOf(m.qualifiedStage || 'interested');
+  const qIdx = order.indexOf(m.qualifiedStage || 'important');
   const col = lv === 'campaign' ? 'campaign' : lv;
-  const leads = await all(`SELECT ${col} AS k, stage, reached, value::float AS value FROM leads WHERE ${col} IS NOT NULL AND created_at >= $1::date AND created_at < ($2::date + 1)`, [since, until]);
+  const leads = await all(`SELECT ${col} AS k, stage, reached, won_at, value::float AS value FROM leads WHERE ${col} IS NOT NULL AND created_at >= $1::date AND created_at < ($2::date + 1)`, [since, until]);
   const by = new Map();
   const get = (k) => { if (!by.has(k)) by.set(k, { name: k, spend: 0, impressions: 0, clicks: 0, leads: 0, qualified: 0, won: 0, junk: 0, value: 0 }); return by.get(k); };
   for (const r of rows) { const g = get(r[LEVEL[lv]] || '—'); g.spend += Number(r.spend) || 0; g.impressions += Number(r.impressions) || 0; g.clicks += Number(r.clicks) || 0; }
@@ -115,7 +116,7 @@ export async function spendReport({ since, until, level = 'campaign' }) {
     const g = get(l.k); g.leads++;
     const reached = Object.keys(l.reached || {}).concat(l.stage);
     if (qIdx >= 0 && reached.some((id) => { const i = order.indexOf(id); return i >= qIdx && kind[id] !== 'lost' && kind[id] !== 'junk'; })) g.qualified++;
-    if (kind[l.stage] === 'won') { g.won++; g.value += Number(l.value) || 0; }
+    if (kind[l.stage] === 'won' || l.won_at) { g.won++; g.value += Number(l.value) || 0; }
     if (kind[l.stage] === 'junk') g.junk++;
   }
   const list = [...by.values()].map((g) => ({ ...g, cpl: g.leads && g.spend ? g.spend / g.leads : null, cpq: g.qualified && g.spend ? g.spend / g.qualified : null, cpw: g.won && g.spend ? g.spend / g.won : null, roas: g.spend ? g.value / g.spend : null }))
@@ -125,7 +126,7 @@ export async function spendReport({ since, until, level = 'campaign' }) {
   const paid = list.filter((g) => g.spend > 0), sum = (k) => paid.reduce((t, g) => t + g[k], 0);
   const P = { leads: sum('leads'), qualified: sum('qualified'), won: sum('won'), value: sum('value') };
   Object.assign(tot, { paid: P, cpl: P.leads ? tot.spend / P.leads : null, cpq: P.qualified ? tot.spend / P.qualified : null, cpw: P.won ? tot.spend / P.won : null, roas: tot.spend ? P.value / tot.spend : null });
-  return { level: lv, since, until, qualified_stage: m.qualifiedStage || 'interested', currency: m.accountCurrency || m.currency || '', rows: list, total: tot };
+  return { level: lv, since, until, qualified_stage: m.qualifiedStage || 'important', currency: m.accountCurrency || m.currency || '', rows: list, total: tot };
 }
 
 export async function save(body) {

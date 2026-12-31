@@ -109,6 +109,8 @@ function card(l, cfg = cardCfg()) {
   const on = new Set(cfg.items), kind = Object.fromEntries(cardEls().map((e) => [e[0], e[2]]));
   // body: lines and chips in the chosen order; neighbouring chips share one row
   let body = '', chips = '';
+  // postponed: always show until when (red once the date has come)
+  if (l.postponed_until && stO(l.stage).date) { const due = T(l.postponed_until) <= Date.now(); chips += `<span class="tag${due ? ' bad' : ''}" title="مؤجل حتى">${ico('clock', 's')}${dShort(T(l.postponed_until))}</span>`; }
   for (const k of cfg.items) {
     if (!['line', 'chip'].includes(kind[k])) continue;
     const h = cardPart(l, k, cfg.labels);
@@ -165,7 +167,8 @@ ${off.map((e) => `<label class="cdi"><input type="checkbox" data-cdk="${esc(e[0]
 }
 function boardView(L) {
   const col = (s) => {
-    const c = L.filter((l) => l.stage === s.id).sort((a, b) => prio(a) - prio(b) || lastAct(b) - lastAct(a));
+    const c = L.filter((l) => l.stage === s.id).sort(s.date ? (a, b) => (T(a.postponed_until) || 9e15) - (T(b.postponed_until) || 9e15)
+      : (a, b) => prio(a) - prio(b) || lastAct(b) - lastAct(a));
     const v = c.reduce((a, l) => a + (l.value || 0), 0);
     const lim = LV.more[s.id] || 60;
     return `<div class="col${isClosedId(s.id) ? ' closed' : ''}" data-st="${esc(s.id)}" style="--c:${stC(s.id)}"><div class="ch"><div class="t"><b>${esc(s.n)}</b><span class="n">${c.length}</span><button class="add" data-addst="${esc(s.id)}" title="عميل جديد في هذه المرحلة">${ico('plus', 's')}</button></div><div class="s">${v ? `<span class="num">${money(v)}</span>` : ''}${s.sla ? `<span>${esc(s.sla)}</span>` : ''}</div></div>
@@ -175,7 +178,7 @@ function boardView(L) {
   const closed = LV.showClosed || closedFilterUsed() ? cs.map(col).join('')
     : cs.map((s) => `<div class="col shut" data-st="${esc(s.id)}" data-open-closed style="--c:${stC(s.id)}" title="عرض ${esc(s.n)}"><span class="n tag">${all.filter((l) => l.stage === s.id).length}</span><span class="vt">${esc(s.n)}</span></div>`).join('');
   return `<div class="board" role="region" aria-label="مسار المبيعات" tabindex="0"><div class="cols">${openStages().map(col).join('')}${closed}</div></div>
-<div class="dropbar" id="dropbar" hidden>${[['won', 'w', 'تم التعاقد'], ['lost', 'l', 'خسارة'], ['junk', 'j', 'غير صالح']].map(([k, c, n]) => `<div class="${c}" data-st="${esc(firstOf(k) || '')}">${n}</div>`).join('')}</div>`;
+<div class="dropbar" id="dropbar" hidden>${[['won', 'w', 'تم التعاقد'], ['lost', 'l', 'خسارة'], ['junk', 'j', 'غير صالح']].filter(([k]) => firstOf(k)).map(([k, c, n]) => `<div class="${c}" data-st="${esc(firstOf(k))}">${n}</div>`).join('')}</div>`;
 }
 const isClosedId = (id) => kind(id) !== 'open';
 
@@ -336,8 +339,8 @@ B.leads = (v) => {
   v.querySelectorAll('[data-pg]').forEach((b) => (b.onclick = () => { LV.page += +b.dataset.pg; render(); v.querySelector('.tw').scrollTop = 0; }));
   on('bkX', () => { LV.sel.clear(); render(); });
   on('bkCsv', () => exportCsv(LEADS.filter((l) => LV.sel.has(l.id))));
-  const bulk = async (action, value, reason) => { const r = await tryApi(() => api('/api/leads/bulk', { method: 'POST', body: { ids: [...LV.sel], action, value, reason } })); if (r) { toast(`نُفِّذ على ${r.n} عميل محتمل`); LV.sel.clear(); refreshSoon(); } };
-  const bs = $('bkStage'); if (bs) bs.onchange = () => { const id = bs.value; if (!id) return; const k = kind(id); if (k === 'lost' || k === 'junk') reasonDialog(null, id, (rs) => bulk('stage', id, rs)); else bulk('stage', id); };
+  const bulk = async (action, value, reason, until) => { const r = await tryApi(() => api('/api/leads/bulk', { method: 'POST', body: { ids: [...LV.sel], action, value, reason, until } })); if (r) { toast(`نُفِّذ على ${r.n} عميل محتمل`); LV.sel.clear(); refreshSoon(); } };
+  const bs = $('bkStage'); if (bs) bs.onchange = () => { const id = bs.value; if (!id) return; const k = kind(id); if (k === 'lost' || k === 'junk') reasonDialog(null, id, (rs) => bulk('stage', id, rs)); else if (stO(id).date) postponeDialog(null, id, (u) => bulk('stage', id, null, u)); else bulk('stage', id); };
   const ba = $('bkAg'); if (ba) ba.onchange = () => ba.value && bulk('assign', ba.value);
   const bt = $('bkTag'); if (bt) bt.onchange = () => bt.value && bulk('tag', bt.value);
   on('bkDel', () => dialog(`${dHead('حذف ' + LV.sel.size + ' عميل نهائياً؟', 'ستُحذف أيضاً المحادثات والمهام والسجل الخاص بهم. لا يمكن التراجع.')}<div class="df"><button class="btn danger fill" id="bkDelOk">حذف</button><button class="btn" data-close>إلغاء</button></div>`) || (bindClose(), ($('bkDelOk').onclick = () => { closeDialog(); bulk('delete'); })));

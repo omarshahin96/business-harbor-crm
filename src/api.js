@@ -80,7 +80,7 @@ r.get('/leads/:id', wrap(async (req, res) => { await getLead(req.params.id); res
 r.patch('/leads/:id', wrap(async (req, res) => {
   const l = await getLead(req.params.id);
   const b = req.body || {};
-  if (b.stage) await changeStage(l, b.stage, b.close_reason);
+  if (b.stage) await changeStage(l, b.stage, b.close_reason, null, { until: b.postponed_until });
   if (b.agent_email) { const a = await userByEmail(b.agent_email); if (!a) throw err(400, 'agent_email not found'); await assignLead(l, a.id); }
   const sets = [], v = [l.id];
   const set = (c, x) => { v.push(x); sets.push(`${c}=$${v.length}`); };

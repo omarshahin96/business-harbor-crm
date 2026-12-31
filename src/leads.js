@@ -166,7 +166,7 @@ export async function createLead(data, { by = null, distribute = true, dedupe = 
 
 export const leadSummarySQL = `
   SELECT l.id,l.name,l.phone,l.email,l.src,l.campaign,l.adset,l.ad,l.form,l.stage,l.agent_id,l.value::float AS value,l.tags,l.cf,
-    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.last_call_at,l.answers,l.won_at,l.lost_at,l.notes,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,l.wa_pic,l.wa_username,
+    l.unread,l.first_response_min,l.attempts,l.close_reason,l.reached,l.closed_at,l.first_agent,l.last_attempt_at,l.escalated,l.last_call_at,l.answers,l.won_at,l.lost_at,l.notes,l.created_at,l.last_msg_at,l.last_msg_text,l.last_msg_dir,l.last_in_at,l.last_out_at,l.wa_pic,l.wa_username,l.postponed_until,
     (l.wa_jid LIKE '%@lid' AND coalesce(l.phone,'')='') AS pn_hidden,
     (SELECT json_build_object('id',t.id,'text',t.text,'due',t.due_at,'assignee',t.assignee) FROM tasks t
       WHERE t.lead_id=l.id AND NOT t.done ORDER BY t.due_at LIMIT 1) AS next_task
@@ -175,7 +175,40 @@ export const leadSummarySQL = `
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 
 // One place for stage moves (UI, API, bulk): reason rules, first-time won/lost dates, alerts cleanup, webhooks.
-export async function changeStage(l, stageId, reason = null, by = null) {
+// deals opened from the lead board; the server sets onDeal to push the new deal to open screens
+export const dealHooks = { onDeal: null };
+const TTYPES = ['call', 'whatsapp', 'meeting', 'followup', 'docs', 'other'];
+const tomorrow10 = () => { const d = new Date(Date.now() + 864e5); d.setUTCHours(7, 0, 0, 0); return d; };
+export async function addDealTask(deal, task, by) {
+  const due = new Date(task?.due || tomorrow10());
+  const text = String(task?.text || '').trim() || 'متابعة الصفقة';
+  if (isNaN(due)) throw bad('موعد المهمة غير صالح');
+  const assignee = +task?.assignee || deal.agent_id || by || null;
+  const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by,type,priority,descr,deal_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+    [deal.lead_id, text, due, assignee, by, TTYPES.includes(task?.type) ? task.type : 'meeting', 'normal', String(task?.descr || ''), deal.id]);
+  await log(deal.lead_id, `مهمة للصفقة «${deal.title}»: ${text}`, by);
+  if (assignee && assignee !== by) await notify(assignee, 'task', `مهمة جديدة للصفقة «${deal.title}»: ${text}`, deal.lead_id, by, t.id);
+  return t.id;
+}
+// Important on the lead board: open a deal on the deal board (once while one is open), with its first task
+export async function openDealFor(l, by, info = {}) {
+  const s = await getSettings();
+  const ds = s.dealStages || [];
+  const openIds = ds.filter((x) => (x.k || 'open') === 'open').map((x) => x.id);
+  const ex = await one('SELECT id FROM deals WHERE lead_id=$1 AND stage = ANY($2) LIMIT 1', [l.id, openIds]);
+  if (ex) return null;
+  const st = ds.find((x) => x.id === info.stage) || ds[0];
+  if (!st) return null;
+  const title = String(info.title || '').trim() || 'صفقة ' + l.name;
+  const d = await one(`INSERT INTO deals(lead_id,title,value,stage,agent_id,created_by,expected_at,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [l.id, title, Number(info.value) || Number(l.value) || 0, st.id, l.agent_id || by || null, by, info.expected_at || null, String(info.notes || '')]);
+  await log(l.id, `صفقة جديدة: ${title}`, by);
+  await addDealTask(d, info.task, by);
+  if (dealHooks.onDeal) await dealHooks.onDeal(d.id);
+  return d;
+}
+
+export async function changeStage(l, stageId, reason = null, by = null, opts = {}) {
   if (!stageId || stageId === l.stage) return false;
   const s = await getSettings();
   const st = s.stages.find((x) => x.id === stageId);
@@ -183,12 +216,20 @@ export async function changeStage(l, stageId, reason = null, by = null) {
   const k = st.k || 'open';
   const reasons = k === 'lost' ? s.lostReasons : k === 'junk' ? s.junkReasons : null;
   if (reasons && !reason) throw bad('اختر سبب الإغلاق');
+  let until = null;
+  if (st.date) { until = new Date(opts.until || ''); if (isNaN(until)) throw bad('حدد تاريخ التأجيل'); }
   const now = new Date();
   await q(`UPDATE leads SET stage=$2, reached=$3, close_reason=$4, closed_at=$5,
       won_at = CASE WHEN $6 THEN COALESCE(won_at, now()) ELSE won_at END,
-      lost_at = CASE WHEN $7 THEN COALESCE(lost_at, now()) ELSE lost_at END, updated_at=now() WHERE id=$1`,
-  [l.id, stageId, JSON.stringify({ [stageId]: now.toISOString(), ...(l.reached || {}) }), reasons ? String(reason) : null, k !== 'open' ? now : null, k === 'won', k === 'lost']);
-  await log(l.id, `المرحلة: ${st.n}${reasons ? ' · السبب: ' + reason : ''}`, by);
+      lost_at = CASE WHEN $7 THEN COALESCE(lost_at, now()) ELSE lost_at END, postponed_until=$8, updated_at=now() WHERE id=$1`,
+  [l.id, stageId, JSON.stringify({ [stageId]: now.toISOString(), ...(l.reached || {}) }), reasons ? String(reason) : null, k !== 'open' ? now : null, k === 'won', k === 'lost', until]);
+  await log(l.id, `المرحلة: ${st.n}${reasons ? ' · السبب: ' + reason : ''}${until ? ' · حتى ' + until.toISOString().slice(0, 10) : ''}`, by);
+  if (until) {
+    const t = await one('INSERT INTO tasks(lead_id,text,due_at,assignee,created_by,type,priority,descr) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+      [l.id, String(opts.note || '').trim() || 'متابعة عميل مؤجل', until, l.agent_id || by, by, 'followup', 'normal', '']);
+    if (l.agent_id && l.agent_id !== by) await notify(l.agent_id, 'task', `عميل مؤجل حتى ${until.toISOString().slice(0, 10)}: ${l.name}`, l.id, by, t.id);
+  }
+  if (st.deal) await openDealFor({ ...l, stage: stageId }, by, opts.deal || {});
   if (k !== 'open') await resolveNotifs(l.id, ['sla', 'lead', 'task', 'escalate']);
   fire('lead.stage_changed', { lead_id: l.id, from: l.stage, to: stageId });
   sendStage(l.id, stageId).catch((e) => console.log('meta capi', e.message));
