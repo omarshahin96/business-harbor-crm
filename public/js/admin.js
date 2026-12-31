@@ -25,6 +25,7 @@ const SP = {
 ${USERS.map((u) => { const w = WA.find((x) => x.uid === u.id); return `<tr><td><span class="row">${avatar(u.name, u.id, 'sm')}<input data-un="${u.id}" value="${esc(u.name)}" style="width:150px"></span></td><td dir="ltr" class="muted">${esc(u.email)}</td><td><select data-ur="${u.id}">${opt([['agent', 'مندوب مبيعات'], ['admin', 'مدير']], u.role)}</select></td>
 <td><input type="checkbox" data-up="${u.id}"${u.in_pool ? ' checked' : ''} aria-label="في التوزيع"></td><td class="n"><input type="number" min="1" max="10" data-uw="${u.id}" value="${u.weight || 1}" style="width:64px"></td><td><select data-ul="${u.id}">${opt([['ar', 'العربية'], ['tr', 'التركية'], ['en', 'الإنجليزية']], u.lang)}</select></td>
 <td>${w?.status === 'open' ? '<span class="tag good">متصل</span>' : '<span class="tag o">غير متصل</span>'}</td><td><input type="checkbox" data-ua="${u.id}"${u.active ? ' checked' : ''}${u.id === ME.id ? ' disabled' : ''} aria-label="نشط"></td><td style="white-space:nowrap"><button class="btn xs" data-upw="${u.id}">${ico('key', 's')}كلمة المرور</button> <button class="btn xs" data-utr="${u.id}">${ico('users', 's')}نقل لشخص آخر</button></td></tr>`; }).join('')}</tbody></table></div>`)
+    + `<div style="height:14px"></div>` + scard('نقل كل حاجة من شخص لشخص', 'العملاء والمهام المفتوحة والصفقات وقواعد التوزيع، ورقم الواتساب المربوط من غير QR جديد. مفيد لما موظف يسيب الشغل أو يتسلّم مكانه حد تاني.', `<div class="row wrap" style="gap:8px"><select id="trFrom">${opt(USERS.map((u) => [u.id, u.name]), '', 'من…')}</select><button class="btn pri" id="trOpen" disabled>${ico('users', 's')}عرض ونقل</button></div>`)
     + `<div style="height:14px"></div>` + scard('رابط دعوة', 'أنشئ رابطاً وأرسله؛ كل من يفتحه ينشئ حسابه بنفسه باسمه وبريده وكلمة مروره. اختر هل الرابط لشخص واحد أو لعدة أشخاص (مثلاً تبعته في جروب الفريق).', inviteCard())
     + `<div style="height:14px"></div>` + scard('إضافة عضو يدوياً', 'بكلمة مرور مؤقتة يغيّرها العضو عند أول دخول', `<form id="uAdd" class="row wrap"><input id="nuN" placeholder="الاسم" required><input id="nuE" type="email" dir="ltr" placeholder="email@example.com" required><input id="nuP" type="text" dir="ltr" placeholder="كلمة المرور (8 أحرف أو أكثر)" required minlength="8"><select id="nuR">${opt([['agent', 'مندوب مبيعات'], ['admin', 'مدير']], 'agent')}</select><select id="nuL">${opt([['ar', 'العربية'], ['tr', 'التركية'], ['en', 'الإنجليزية']], 'ar')}</select><button class="btn pri">${ico('plus', 's')}إضافة</button></form>`)
     + `<div style="height:14px"></div>` + scard('بيانات تجريبية', 'عملاء ومحادثات وملاحظات ومهام وهمية لتجربة النظام. لا تؤثر على العملاء الحقيقيين ويمكن حذفها بضغطة.', `<div class="row wrap"><button class="btn" id="demoAdd">${ico('plus', 's')}إضافة بيانات تجريبية</button><button class="btn danger" id="demoDel">${ico('trash', 's')}حذف البيانات التجريبية</button><button class="btn" id="cleanB">${ico('trash', 's')}تنظيف بيانات التجارب…</button></div>`)
@@ -97,8 +98,10 @@ B.settings = (v) => {
   v.querySelectorAll('[data-uw]').forEach((e) => (e.onchange = () => pu(e.dataset.uw, { weight: +e.value })));
   v.querySelectorAll('[data-ul]').forEach((e) => (e.onchange = () => pu(e.dataset.ul, { lang: e.value })));
   v.querySelectorAll('[data-ua]').forEach((e) => (e.onchange = () => pu(e.dataset.ua, { active: e.checked })));
-  v.querySelectorAll('[data-utr]').forEach((b) => (b.onclick = async () => {
-    const u = USERS.find((x) => x.id === +b.dataset.utr);
+  const trF = $('trFrom'); if (trF) { trF.onchange = () => { $('trOpen').disabled = !trF.value; }; $('trOpen').onclick = () => transferDialog(+trF.value); }
+  v.querySelectorAll('[data-utr]').forEach((b) => (b.onclick = () => transferDialog(+b.dataset.utr)));
+  async function transferDialog(uid) {
+    const u = USERS.find((x) => x.id === uid);
     const c = await tryApi(() => api(`/api/users/${u.id}/transfer`)); if (!c) return;
     const others = USERS.filter((x) => x.active && x.id !== u.id);
     dialog(`${dHead('نقل كل حاجة من ' + esc(u.name), 'العملاء والمهام المفتوحة والصفقات وقواعد التوزيع، وكمان رقم الواتساب لو تحب')}<div class="db">
@@ -115,7 +118,7 @@ ${c.wa ? `<label class="chk" style="display:flex;gap:8px;align-items:flex-start;
       const r = await tryApi(() => api(`/api/users/${u.id}/transfer`, { method: 'POST', body: { to: +$('trTo').value, wa: $('trWa') ? $('trWa').checked : false, stop: $('trStop').checked } }));
       if (r) { toast(`اتنقل ${r.leads} عميل و${r.tasks} مهمة و${r.deals} صفقة${r.wa ? ' ورقم الواتساب' : ''}`); closeDialog(); await refresh(); } else { g.disabled = false; delete g.dataset.c; g.textContent = 'نقل'; }
     };
-  }));
+  }
   v.querySelectorAll('[data-upw]').forEach((b) => (b.onclick = () => {
     const u = USERS.find((x) => x.id === +b.dataset.upw);
     dialog(`${dHead('كلمة مرور جديدة', esc(u.name))}<form id="pwF"><div class="db"><input id="pwI" dir="ltr" minlength="8" required placeholder="8 أحرف أو أكثر"></div><div class="df"><button class="btn pri">حفظ</button><button type="button" class="btn" data-close>إلغاء</button></div></form>`);
