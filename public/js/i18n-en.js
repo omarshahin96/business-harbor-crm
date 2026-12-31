@@ -1364,6 +1364,7 @@ const I18N_EXTRA = {
   'العميل': 'Lead',
   'تواريخ العميل': 'Lead dates',
   'مسح التصفية': 'Clear filter',
+  'بانتظار الدفع': 'Waiting Payment',
   'المحادثات القديمة': 'Old chats', 'لم تُستورد': 'not imported', 'مستوردة': 'Imported', 'كلها مستوردة': 'All imported', 'تحديد الكل': 'Select all',
   'استيراد {n} كعملاء': 'Import {n} as leads', 'استيراد كعملاء': 'Import as leads', 'إخفاء من القائمة': 'Hide from list', 'فتح العميل': 'Open lead',
   'ابحث بالاسم أو الرقم أو نص الرسالة': 'Search by name, number or message text', 'أنت:': 'You:', 'رسالة': 'messages', 'جهة اتصال بدون رقم ظاهر': 'Contact with hidden number',

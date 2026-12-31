@@ -1,7 +1,7 @@
 // مرسى الأعمال CRM: the installed app (home-screen icon) and phone notifications.
 // Pages and data always come from the network; only the app files are kept for a fast start.
-const CACHE = 'bh-v47';
-const SHELL = ['/', '/css/app.css?v=47', '/js/core.js?v=47', '/js/i18n-en.js?v=47', '/js/i18n.js?v=47', '/js/dash.js?v=47', '/js/leads.js?v=47', '/js/lead.js?v=47', '/js/inbox.js?v=47', '/js/tasks.js?v=47', '/js/deals.js?v=47', '/js/pr.js?v=47', '/js/admin.js?v=47', '/js/main.js?v=47', '/js/mobile.js?v=47', '/icons/icon-192.png'];
+const CACHE = 'bh-v48';
+const SHELL = ['/', '/css/app.css?v=48', '/js/core.js?v=48', '/js/i18n-en.js?v=48', '/js/i18n.js?v=48', '/js/dash.js?v=48', '/js/leads.js?v=48', '/js/lead.js?v=48', '/js/inbox.js?v=48', '/js/tasks.js?v=48', '/js/deals.js?v=48', '/js/pr.js?v=48', '/js/admin.js?v=48', '/js/main.js?v=48', '/js/mobile.js?v=48', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));

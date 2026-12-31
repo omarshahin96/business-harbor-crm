@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS = {
     { id: 'important', en: 'Important', n: 'مهم', k: 'open' },
     { id: 'nego', en: 'Negotiation', n: 'تفاوض', k: 'open' },
     { id: 'docs', en: 'Waiting Documents', n: 'بانتظار المستندات', k: 'open' },
+    { id: 'payment', en: 'Waiting Payment', n: 'بانتظار الدفع', k: 'open' },
     { id: 'won', en: 'Won', n: 'تم التعاقد', k: 'won' },
     { id: 'lost', en: 'Closed Lost', n: 'خسارة', k: 'lost' },
   ],
@@ -237,6 +238,16 @@ export async function migrate() {
     if (mm?.value) { const m = mm.value; if (!m.qualifiedStage || ['interested', 'meeting', 'proposal'].includes(m.qualifiedStage)) m.qualifiedStage = 'important'; await q(`UPDATE settings SET value=$1 WHERE key='meta'`, [JSON.stringify(m)]); }
     await q(`INSERT INTO settings(key,value) VALUES('stagesV3', 'true')`);
     console.log('stages v3: moved', lv.length, 'leads to deals');
+  }
+  // Waiting Payment after Waiting Documents (added once; an admin can still rename or remove it later)
+  if (!(await one(`SELECT 1 FROM settings WHERE key='dealPaymentStage'`))) {
+    const ds = await one(`SELECT value FROM settings WHERE key='dealStages'`);
+    if (ds && Array.isArray(ds.value) && !ds.value.some((x) => x.id === 'payment')) {
+      const st = ds.value, i = st.findIndex((x) => x.id === 'docs'), at = i >= 0 ? i + 1 : Math.max(0, st.findIndex((x) => (x.k || 'open') !== 'open'));
+      st.splice(at < 0 ? st.length : at, 0, { id: 'payment', en: 'Waiting Payment', n: 'بانتظار الدفع', k: 'open' });
+      await q(`UPDATE settings SET value=$1 WHERE key='dealStages'`, [JSON.stringify(st)]);
+    }
+    await q(`INSERT INTO settings(key,value) VALUES('dealPaymentStage','true')`);
   }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     await q('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO NOTHING', [k, JSON.stringify(v)]);
