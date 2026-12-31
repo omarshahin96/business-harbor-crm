@@ -89,7 +89,7 @@ B.deals = (v) => {
   on('dFclr', () => { DV.filter = { logic: 'and', conds: [] }; saveDV(); render(); });
   v.querySelectorAll('[data-drc]').forEach((b) => (b.onclick = () => { DV.filter.conds.splice(+b.dataset.drc, 1); saveDV(); render(); }));
   v.querySelectorAll('.dc').forEach((c) => {
-    c.onclick = (e) => { const d = DEALS.find((x) => x.id === +c.dataset.did); if (e.target.closest('[data-dtask]')) return dealTaskDialog(d); dealDialog(d); };
+    c.onclick = (e) => { const d = DEALS.find((x) => x.id === +c.dataset.did); if (e.target.closest('[data-dtask]')) return dealTaskDialog(d); DLEAD = d.id; openLead(d.lead_id, []); };
     c.ondragstart = (e) => { e.dataTransfer.setData('text', 'd' + c.dataset.did); c.classList.add('dragging'); };
     c.ondragend = () => c.classList.remove('dragging');
   });
@@ -105,7 +105,7 @@ async function moveDeal(d, stage, task) {
   const old = d.stage; d.stage = stage; render();
   const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body: { stage, task } }), `نُقلت إلى ${dStName(stage)}`);
   if (r) setDeal(r); else d.stage = old;
-  render();
+  render(); if (typeof LD !== 'undefined' && LD && LD.id === d.lead_id) drawLead();
 }
 
 // every open deal needs its next task
@@ -117,7 +117,7 @@ function dealTaskDialog(d, cb, sub) {
     e.preventDefault(); const t = dealTaskBody(); closeDialog();
     if (cb) return cb(t);
     const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body: { task: t } }), 'تمت إضافة المهمة');
-    if (r) { setDeal(r); render(); }
+    if (r) { setDeal(r); render(); if (LD && LD.id === d.lead_id) drawLead(); }
   };
 }
 // new or existing deal; for a new one from the board, pick the lead first
@@ -140,7 +140,7 @@ ${isNew ? `<div id="dTaskW">${dealTaskFields()}</div>` : d.next_task ? `<p class
 <div class="df"><button class="btn pri" id="dSave">${isNew ? 'إنشاء الصفقة' : 'حفظ'}</button>${!isNew ? `<button class="btn" data-dl="${d.lead_id}">${ico('user', 's')}بطاقة العميل</button><span class="grow"></span><button class="btn danger" id="dDel">${ico('trash', 's')}حذف</button>` : '<button class="btn" data-close>إلغاء</button>'}</div>`);
   bindClose();
   // an open deal with no task: ask for its next task once the card is closed, not before
-  if (!isNew) DLG_AFTER = () => { const x = DEALS.find((y) => y.id === d.id); if (x && !x.next_task && dKind(x.stage) === 'open') dealTaskDialog(x, null, 'كل صفقة لازم يكون عليها مهمة: الخطوة الجاية وموعدها'); };
+  if (!isNew && !(LD && LD.id === d.lead_id)) DLG_AFTER = () => { const x = DEALS.find((y) => y.id === d.id); if (x && !x.next_task && dKind(x.stage) === 'open') dealTaskDialog(x, null, 'كل صفقة لازم يكون عليها مهمة: الخطوة الجاية وموعدها'); };
   $('dlg').querySelectorAll('[data-dl]').forEach((a) => (a.onclick = () => { DLG_AFTER = null; closeDialog(); openLead(+a.dataset.dl, []); }));
   $('dSave').onclick = async () => {
     let lead_id = d.lead_id;
@@ -159,15 +159,32 @@ ${isNew ? `<div id="dTaskW">${dealTaskFields()}</div>` : d.next_task ? `<p class
   };
 }
 
-// the lead card's "Deals" box
+// the lead card's "Deals" box: open deals in full (stage, task, value), closed ones as a line
+let DLEAD = null; // the deal whose card opened this lead panel: ask for its task when the panel closes
 function leadDealsHTML(l) {
   const ds = DEALS.filter((d) => d.lead_id === l.id);
+  const full = (d) => `<div class="ldx${DLEAD === d.id ? ' on' : ''}" style="--c:${dColor(d.stage)}">
+<div class="row"><b dir="auto" class="grow">${esc(d.title)}</b>${d.value ? `<span class="val">${money(d.value)}</span>` : ''}<button class="btn xs ghost" data-ldeal="${d.id}">تعديل</button></div>
+<div class="dstg">${DST().map((s) => `<button type="button" data-dmv="${d.id}:${esc(s.id)}" aria-pressed="${s.id === d.stage}" style="--c:${dColor(s.id)}">${esc(s.n)}</button>`).join('')}</div>
+<div class="sm muted">${esc(uName(d.agent_id))}${d.expected_at ? ' · الإغلاق المتوقع ' + dShort(T(d.expected_at + 'T12:00:00')) : ''}</div>
+${d.next_task ? `<div class="sm"><span class="due${T(d.next_task.due_at) < Date.now() ? ' late' : ''}" dir="auto">${ico('clock', 's')}${dShort(T(d.next_task.due_at))} · ${esc(d.next_task.text)}</span></div>`
+    : `<div class="row sm"><span class="tag bad">${ico('clock', 's')}مفيش مهمة على الصفقة</span><button class="btn xs" data-dtk="${d.id}">${ico('plus', 's')}إضافة مهمة</button></div>`}
+${d.notes ? `<div class="sm" dir="auto" style="white-space:pre-wrap">${esc(d.notes)}</div>` : ''}</div>`;
+  const line = (d) => `<a class="ldeal" data-ldeal="${d.id}" style="--c:${dColor(d.stage)}"><span dir="auto"><b>${esc(d.title)}</b><small>${esc(dStName(d.stage))}${d.expected_at ? ' · ' + dShort(T(d.expected_at + 'T12:00:00')) : ''}</small></span>${d.value ? `<span class="val">${money(d.value)}</span>` : ''}</a>`;
   return `<div class="sec"><h4>الصفقات${ds.length ? ` <span class="tag">${ds.length}</span>` : ''}<a class="act xs" id="lpDealAdd">${ico('plus', 's')}صفقة جديدة</a></h4>
-${ds.map((d) => `<a class="ldeal" data-ldeal="${d.id}" style="--c:${dColor(d.stage)}"><span dir="auto"><b>${esc(d.title)}</b><small>${esc(dStName(d.stage))}${d.expected_at ? ' · ' + dShort(T(d.expected_at + 'T12:00:00')) : ''}</small></span>${d.value ? `<span class="val">${money(d.value)}</span>` : ''}</a>`).join('') || '<p class="sm faint" style="margin:0">لا توجد صفقات لهذا العميل</p>'}</div>`;
+${ds.map((d) => (dKind(d.stage) === 'open' || DLEAD === d.id ? full(d) : line(d))).join('') || '<p class="sm faint" style="margin:0">لا توجد صفقات لهذا العميل</p>'}</div>`;
 }
 function bindLeadDeals(el, l) {
   const a = el.querySelector('#lpDealAdd'); if (a) a.onclick = () => dealDialog({ lead_id: l.id, lead_name: l.name, stage: DST()[0]?.id, agent_id: l.agent_id });
   el.querySelectorAll('[data-ldeal]').forEach((x) => (x.onclick = () => dealDialog(DEALS.find((d) => d.id === +x.dataset.ldeal))));
+  el.querySelectorAll('[data-dmv]').forEach((b) => (b.onclick = () => { const [id, st] = b.dataset.dmv.split(':'); const d = DEALS.find((x) => x.id === +id); if (d) moveDeal(d, st); }));
+  el.querySelectorAll('[data-dtk]').forEach((b) => (b.onclick = () => dealTaskDialog(DEALS.find((x) => x.id === +b.dataset.dtk))));
+}
+// closing a lead panel that a deal card opened: suggest the deal's next task if it has none
+function afterDealPanel() {
+  const id = DLEAD; DLEAD = null; if (!id) return;
+  const d = DEALS.find((x) => x.id === id);
+  if (d && !d.next_task && dKind(d.stage) === 'open') dealTaskDialog(d, null, 'الصفقة دي مالهاش مهمة: حط الخطوة الجاية وموعدها');
 }
 
 // settings: the deal stages (rename, reorder, add, delete); the won / lost ones stay last

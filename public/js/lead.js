@@ -2,6 +2,7 @@
 let openId = null, LD = null, lpTab = 'all', comp = 'wa', draft = '', navList = [], lpMenu = false, editNote = null;
 
 async function openLead(id, list) {
+  if (typeof DLEAD !== 'undefined' && DLEAD && !DEALS.some((d) => d.id === DLEAD && d.lead_id === id)) DLEAD = null;
   if (list && list.length) navList = list;
   if (openId !== id) { comp = 'wa'; draft = ''; editNote = null; if (lpTab === 'log') lpTab = 'all'; }
   openId = id; lpMenu = false;
@@ -16,6 +17,7 @@ function closeLead() {
   if (!$('fpanel').classList.contains('open')) $('scrim').classList.remove('open');
   if (location.hash.includes('lead=')) history.replaceState(null, '', location.hash.split('?')[0]);
   if (ME) refreshSoon();
+  if (typeof afterDealPanel === 'function') afterDealPanel();
 }
 async function reloadOpen() {
   if (openId) { const d = await tryApi(() => api('/api/leads/' + openId)); if (d && openId === d.id) { LD = normL(d); keepFocus(drawLead); } }
