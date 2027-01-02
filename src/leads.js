@@ -203,7 +203,7 @@ export async function openDealFor(l, by, info = {}) {
   const d = await one(`INSERT INTO deals(lead_id,title,value,stage,agent_id,created_by,expected_at,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
     [l.id, title, Number(info.value) || Number(l.value) || 0, st.id, l.agent_id || by || null, by, info.expected_at || null, String(info.notes || '')]);
   await log(l.id, `صفقة جديدة: ${title}`, by);
-  await addDealTask(d, info.task, by);
+  if (info.skip_task) await log(l.id, `الصفقة «${title}»: بدون مهمة (تم التخطي)`, by); else await addDealTask(d, info.task, by);
   if (dealHooks.onDeal) await dealHooks.onDeal(d.id);
   return d;
 }

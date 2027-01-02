@@ -368,14 +368,15 @@ function importantDialog(l, id) {
   dialog(`${dHead(`${esc(l.name)} ← ${esc(stName(id))}`, 'العميل بيفضل في لوحة العملاء، وبتتفتح له صفقة في لوحة الصفقات.')}
 <form id="imF"><div class="db"><div class="g2"><label class="form f"><span>عنوان الصفقة</span><input id="imT" dir="auto" value="${esc('صفقة ' + l.name)}"></label>
 <label class="form f"><span>القيمة المتوقعة</span><input id="imV" type="number" min="0" value="${l.value || ''}" placeholder="—"></label></div>${dealTaskFields()}</div>
-<div class="df"><button class="btn pri">نقل وفتح صفقة</button><button type="button" class="btn" data-close>إلغاء</button></div></form>`);
+<div class="df"><button class="btn pri">نقل وفتح صفقة</button><button type="button" class="btn" id="imSkip">تخطي المهمة</button><button type="button" class="btn ghost" data-close>إلغاء</button></div></form>`);
   bindClose();
-  $('imF').onsubmit = async (e) => {
-    e.preventDefault();
-    const deal = { title: $('imT').value.trim(), value: +$('imV').value || 0, task: dealTaskBody() };
+  $('imSkip').onclick = () => go(true);
+  $('imF').onsubmit = (e) => { e.preventDefault(); go(false); };
+  async function go(skip) {
+    const deal = { title: $('imT').value.trim(), value: +$('imV').value || 0, ...(skip ? { skip_task: true } : { task: dealTaskBody() }) };
     const r = await tryApi(() => api('/api/leads/' + l.id, { method: 'PATCH', body: { stage: id, deal } }), `${l.name} ← ${stName(id)} · اتفتحت صفقة`);
     if (r) { closeDialog(); const x = LEADS.find((y) => y.id === l.id); if (x) x.stage = id; if (view === 'leads') render(); reloadOpen(); }
-  };
+  }
 }
 function reasonDialog(l, id, cb) {
   const k = kind(id), list = k === 'lost' ? S.lostReasons : S.junkReasons;

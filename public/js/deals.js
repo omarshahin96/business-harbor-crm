@@ -103,7 +103,8 @@ async function moveDeal(d, stage, task) {
   if (d.stage === stage) return;
   if (dKind(stage) === 'open' && !d.next_task && !task) return dealTaskDialog(d, (t) => moveDeal(d, stage, t), `${dStName(stage)}: كل صفقة لازم يكون عليها مهمة`);
   const old = d.stage; d.stage = stage; render();
-  const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body: { stage, task } }), `نُقلت إلى ${dStName(stage)}`);
+  const body = task && task.skip ? { stage, skip_task: true } : { stage, task };
+  const r = await tryApi(() => api('/api/deals/' + d.id, { method: 'PATCH', body }), `نُقلت إلى ${dStName(stage)}`);
   if (r) setDeal(r); else d.stage = old;
   render(); if (typeof LD !== 'undefined' && LD && LD.id === d.lead_id) drawLead();
 }
@@ -111,8 +112,9 @@ async function moveDeal(d, stage, task) {
 // every open deal needs its next task
 function dealTaskDialog(d, cb, sub) {
   dialog(`${dHead('مهمة للصفقة: ' + esc(d.title), sub || 'الخطوة الجاية وموعدها')}<form id="dtF"><div class="db">${dealTaskFields()}</div>
-<div class="df"><button class="btn pri">حفظ</button><button type="button" class="btn" data-close>إلغاء</button></div></form>`);
+<div class="df"><button class="btn pri">حفظ</button><button type="button" class="btn" id="dtSkip">تخطي المهمة</button><button type="button" class="btn ghost" data-close>إلغاء</button></div></form>`);
   bindClose();
+  $('dtSkip').onclick = () => { closeDialog(); if (cb) cb({ skip: true }); };
   $('dtF').onsubmit = async (e) => {
     e.preventDefault(); const t = dealTaskBody(); closeDialog();
     if (cb) return cb(t);
@@ -137,20 +139,22 @@ ${isAdmin() ? `<label>المسؤول<select id="dAgt">${opt(agents().map((a) => 
 ${isNew ? `<div id="dTaskW">${dealTaskFields()}</div>` : d.next_task ? `<p class="sm muted">${ico('clock', 's')} المهمة الجاية: ${esc(d.next_task.text)} · ${dShort(T(d.next_task.due_at))}</p>`
     : dKind(d.stage) === 'open' ? `<p class="sm" style="color:var(--bad)">${ico('clock', 's')} مفيش مهمة على الصفقة دي: هنطلب منك تضيفها لما تقفل الكارت</p>` : ''}
 </form></div>
-<div class="df"><button class="btn pri" id="dSave">${isNew ? 'إنشاء الصفقة' : 'حفظ'}</button>${!isNew ? `<button class="btn" data-dl="${d.lead_id}">${ico('user', 's')}بطاقة العميل</button><span class="grow"></span><button class="btn danger" id="dDel">${ico('trash', 's')}حذف</button>` : '<button class="btn" data-close>إلغاء</button>'}</div>`);
+<div class="df"><button class="btn pri" id="dSave">${isNew ? 'إنشاء الصفقة' : 'حفظ'}</button>${isNew ? '<button class="btn" id="dSkipT">إنشاء من غير مهمة</button>' : ''}${!isNew ? `<button class="btn" data-dl="${d.lead_id}">${ico('user', 's')}بطاقة العميل</button><span class="grow"></span><button class="btn danger" id="dDel">${ico('trash', 's')}حذف</button>` : '<button class="btn" data-close>إلغاء</button>'}</div>`);
   bindClose();
   // an open deal with no task: ask for its next task once the card is closed, not before
   if (!isNew && !(LD && LD.id === d.lead_id)) DLG_AFTER = () => { const x = DEALS.find((y) => y.id === d.id); if (x && !x.next_task && dKind(x.stage) === 'open') dealTaskDialog(x, null, 'كل صفقة لازم يكون عليها مهمة: الخطوة الجاية وموعدها'); };
   $('dlg').querySelectorAll('[data-dl]').forEach((a) => (a.onclick = () => { DLG_AFTER = null; closeDialog(); openLead(+a.dataset.dl, []); }));
-  $('dSave').onclick = async () => {
+  const save = async (skip) => {
     let lead_id = d.lead_id;
     if (!lead_id) { const m = /#(\d+)$/.exec($('dLead').value.trim()); lead_id = m && +m[1]; if (!lead_id) return toast('اختر العميل من القائمة', true); }
     const body = { title: $('dT').value.trim(), value: +$('dVal').value || 0, stage: $('dSt').value, expected_at: $('dExp').value || null, notes: $('dN').value };
     if ($('dAgt')) body.agent_id = $('dAgt').value || null;
-    if ($('dtX') && (dKind(body.stage) === 'open')) { if (!$('dtX').value.trim() || !$('dtD').value) return toast('كل صفقة لازم يكون عليها مهمة: اكتب الخطوة الجاية وموعدها', true); body.task = dealTaskBody(); }
+    if ($('dtX') && (dKind(body.stage) === 'open')) { if ($('dtX').value.trim() && $('dtD').value) body.task = dealTaskBody(); else if (skip) body.skip_task = true; else return toast('كل صفقة لازم يكون عليها مهمة: اكتب الخطوة الجاية وموعدها', true); }
     const r = await tryApi(() => isNew ? api('/api/deals', { method: 'POST', body: { ...body, lead_id } }) : api('/api/deals/' + d.id, { method: 'PATCH', body }), isNew ? 'تم إنشاء الصفقة' : 'تم الحفظ');
     if (r) { setDeal(r); closeDialog(); render(); if (LD && LD.id === r.lead_id) drawLead(); }
   };
+  $('dSave').onclick = () => save(false);
+  const sk = $('dSkipT'); if (sk) sk.onclick = () => save(true);
   const del = $('dDel');
   if (del) del.onclick = async () => {
     if (!del.dataset.c) { del.dataset.c = 1; del.textContent = 'اضغط مرة أخرى للحذف'; return; }

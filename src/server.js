@@ -284,13 +284,14 @@ app.post('/api/deals', wrap(async (req, res) => {
   req.params.id = b.lead_id; const l = await getLead(req);
   const title = String(b.title || '').trim() || l.name || 'صفقة';
   const st = await dealStage(b.stage);
-  if (st.k === 'open' && !validTask(b.task)) return res.status(400).json({ error: NEED_TASK, need_task: true });
+  if (st.k === 'open' && !validTask(b.task) && !b.skip_task) return res.status(400).json({ error: NEED_TASK, need_task: true });
   const agent = req.user.role === 'admin' && b.agent_id ? +b.agent_id : (l.agent_id || req.user.id);
   const r = await one(`INSERT INTO deals(lead_id,title,value,stage,agent_id,expected_at,notes,created_by,closed_at,won_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [l.id, title, Number(b.value) || 0, st.id, agent, b.expected_at || null, String(b.notes || ''), req.user.id,
     st.k !== 'open' ? new Date() : null, st.k === 'won' ? new Date() : null]);
   await log(l.id, `صفقة جديدة: ${title}${Number(b.value) ? ' · ' + Number(b.value).toLocaleString('en-US') : ''}`, req.user.id);
-  if (st.k === 'open') await addDealTask({ id: r.id, lead_id: l.id, title, agent_id: agent }, b.task, req.user.id);
+  if (st.k === 'open' && validTask(b.task)) await addDealTask({ id: r.id, lead_id: l.id, title, agent_id: agent }, b.task, req.user.id);
+  else if (st.k === 'open') await log(l.id, `الصفقة «${title}»: بدون مهمة (تم التخطي)`, req.user.id);
   if (st.k === 'won') await syncLeadWon(l.id, req.user.id);
   const d = await one(`${DEAL_SQL} WHERE d.id=$1`, [r.id]); emitDeal(d); emitLead({ id: l.id, agent_id: l.agent_id });
   res.json(d);
@@ -307,7 +308,8 @@ app.patch('/api/deals/:id', wrap(async (req, res) => {
   let stNew = null;
   if (b.stage !== undefined && b.stage !== d.stage) {
     const st = await dealStage(b.stage); stNew = st;
-    if (st.k === 'open' && !d.next_task && !validTask(b.task)) return res.status(400).json({ error: NEED_TASK, need_task: true });
+    if (st.k === 'open' && !d.next_task && !validTask(b.task) && !b.skip_task) return res.status(400).json({ error: NEED_TASK, need_task: true });
+    if (st.k === 'open' && !d.next_task && !validTask(b.task)) await log(d.lead_id, `الصفقة «${d.title}»: نُقلت بدون مهمة (تم التخطي)`, req.user.id);
     put('stage', st.id); put('closed_at', st.k !== 'open' ? new Date() : null); put('won_at', st.k === 'won' ? (d.won_at || new Date()) : null);
     await log(d.lead_id, `الصفقة «${d.title}»: ${st.n}`, req.user.id);
   }
